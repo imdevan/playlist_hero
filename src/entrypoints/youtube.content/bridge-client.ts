@@ -1,5 +1,12 @@
-import { BRIDGE_SOURCE, type BridgeEnvelope, type BridgePlaylist, type BridgeRequest } from '@/lib/bridge';
+import {
+  BRIDGE_SOURCE,
+  type BridgeEnvelope,
+  type BridgeEvent,
+  type BridgePlaylist,
+  type BridgeRequest,
+} from '@/lib/bridge';
 
+const eventListeners = new Set<(e: BridgeEvent) => void>();
 const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 let listening = false;
 
@@ -9,7 +16,12 @@ function listen() {
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
     const msg = event.data as BridgeEnvelope;
-    if (!msg || msg.source !== BRIDGE_SOURCE || msg.dir !== 'res') return;
+    if (!msg || msg.source !== BRIDGE_SOURCE) return;
+    if (msg.dir === 'evt' && msg.event) {
+      for (const cb of eventListeners) cb(msg.event);
+      return;
+    }
+    if (msg.dir !== 'res') return;
     const p = pending.get(msg.id);
     if (!p) return;
     pending.delete(msg.id);
@@ -69,4 +81,11 @@ export async function addToPlaylist(videoId: string, playlistId: string): Promis
 export async function openSaveDialog(videoId: string): Promise<void> {
   await whenReady();
   await send({ kind: 'openSaveDialog', videoId });
+}
+
+/** Subscribes to playlist edits made by YouTube's own UI. Returns unsubscribe. */
+export function onPlaylistEdit(cb: (e: BridgeEvent) => void): () => void {
+  listen();
+  eventListeners.add(cb);
+  return () => eventListeners.delete(cb);
 }

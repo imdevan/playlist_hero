@@ -1,4 +1,10 @@
-import { BRIDGE_SOURCE, type BridgeEnvelope, type BridgePlaylist, type BridgeRequest } from '@/lib/bridge';
+import {
+  BRIDGE_SOURCE,
+  type BridgeEnvelope,
+  type BridgeEvent,
+  type BridgePlaylist,
+  type BridgeRequest,
+} from '@/lib/bridge';
 
 /**
  * Runs in YouTube's own JS world. Talks to YouTube's InnerTube API with the
@@ -9,6 +15,7 @@ export default defineContentScript({
   world: 'MAIN',
   runAt: 'document_start',
   main() {
+    watchPlaylistEdits();
     window.addEventListener('message', async (event) => {
       if (event.source !== window) return;
       const msg = event.data as BridgeEnvelope;
@@ -28,6 +35,51 @@ export default defineContentScript({
     });
   },
 });
+
+/**
+ * Wraps the page's fetch to report playlist edits YouTube's own Save dialog
+ * makes, once the server has answered. Lets the content script know a save
+ * really happened without re-querying (which can lag behind).
+ */
+function watchPlaylistEdits() {
+  const origFetch = window.fetch;
+  window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+    const promise = origFetch.call(this, input, init);
+    try {
+      const url = input instanceof Request ? input.url : String(input);
+      const match = url.match(/\/youtubei\/v1\/([^?]*playlist[^?]*)/);
+      if (match?.[1]) void report(match[1], input, init, promise);
+    } catch {
+      /* never break the page's request */
+    }
+    return promise;
+  } as typeof fetch;
+}
+
+async function report(
+  endpoint: string,
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  promise: Promise<Response>,
+) {
+  try {
+    const raw = input instanceof Request ? await input.clone().text() : init?.body;
+    const body = typeof raw === 'string' ? JSON.parse(raw) : {};
+    const addedVideoIds: string[] = (body.actions ?? [])
+      .filter((a: any) => a?.action === 'ACTION_ADD_VIDEO' && a.addedVideoId)
+      .map((a: any) => a.addedVideoId);
+    const res = await promise;
+    let ok = res.ok;
+    if (ok && addedVideoIds.length) {
+      const data = await res.clone().json().catch(() => null);
+      if (data?.status && data.status !== 'STATUS_SUCCEEDED') ok = false;
+    }
+    const event: BridgeEvent = { kind: 'playlistEdit', endpoint, ok, playlistId: body.playlistId, addedVideoIds };
+    window.postMessage({ source: BRIDGE_SOURCE, dir: 'evt', id: '', event } satisfies BridgeEnvelope, location.origin);
+  } catch {
+    /* ignore: diagnostics only */
+  }
+}
 
 async function handle(req: BridgeRequest): Promise<unknown> {
   switch (req.kind) {

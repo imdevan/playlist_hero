@@ -20,10 +20,21 @@ export interface BridgePlaylist {
 
 export interface BridgeEnvelope {
   source: typeof BRIDGE_SOURCE;
-  dir: 'req' | 'res';
+  /** req/res: request-response pairs; evt: unsolicited events from the page. */
+  dir: 'req' | 'res' | 'evt';
   id: string;
   request?: BridgeRequest;
   ok?: boolean;
   result?: unknown;
   error?: string;
+  event?: BridgeEvent;
+}
+
+/** A playlist edit YouTube's own UI made (seen by wrapping the page's fetch). */
+export interface BridgeEvent {
+  kind: 'playlistEdit';
+  endpoint: string;
+  ok: boolean;
+  playlistId?: string;
+  addedVideoIds: string[];
 }
