@@ -16,6 +16,8 @@ interface Enhanced {
   wrapper: HTMLDivElement;
   input: HTMLInputElement;
   empty: HTMLDivElement;
+  create: HTMLButtonElement;
+  clear: HTMLButtonElement;
   wasVisible: boolean;
 }
 
@@ -66,6 +68,70 @@ function applyFilter(list: HTMLElement, state: Enhanced) {
   }
   const hideEmpty = shown > 0 || terms.length === 0;
   if (state.empty.hidden !== hideEmpty) state.empty.hidden = hideEmpty;
+
+  const hideCreate = !state.input.value.trim();
+  if (state.create.hidden !== hideCreate) state.create.hidden = hideCreate;
+  const hideClear = !state.input.value;
+  if (state.clear.hidden !== hideClear) state.clear.hidden = hideClear;
+}
+
+const TEXT_FIELD = 'textarea, input:not([type]), input[type="text"]';
+
+/**
+ * The dialog's "New playlist" button. Found by position rather than label so
+ * it works in any language: both dialog versions put it after the list.
+ */
+function findCreateButton(list: HTMLElement): HTMLElement | null {
+  const root =
+    list.closest<HTMLElement>('ytd-add-to-playlist-renderer') ??
+    list.closest<HTMLElement>('tp-yt-iron-dropdown, tp-yt-paper-dialog, [role="dialog"]');
+  if (!root) return null;
+  const candidates = root.querySelectorAll<HTMLElement>(
+    'button, [role="button"], a#endpoint, ytd-compact-link-renderer a',
+  );
+  for (const el of candidates) {
+    if (!isVisible(el) || el.closest(ROW_SELECTOR) || el.closest('.ph-search')) continue;
+    if (list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) return el;
+  }
+  return null;
+}
+
+/** Sets a field's value so YouTube's framework sees the change. */
+function fillField(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype, 'value')?.set?.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+}
+
+/**
+ * Shift+Enter: opens YouTube's "New playlist" form with the search text as
+ * the title. The form is located as the first text field that wasn't on
+ * screen before the button was clicked.
+ */
+async function createPlaylistFrom(list: HTMLElement, title: string) {
+  const button = findCreateButton(list);
+  if (!button) {
+    console.debug('[Playlist Hero] "New playlist" button not found');
+    return;
+  }
+  const before = new Set([...document.querySelectorAll<HTMLElement>(TEXT_FIELD)].filter(isVisible));
+  button.click();
+
+  const end = Date.now() + 2000;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 50));
+    const field = [
+      ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(TEXT_FIELD),
+    ].find((f) => isVisible(f) && !before.has(f) && !f.classList.contains('ph-search__input'));
+    if (field) {
+      if (title) fillField(field, title);
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      return;
+    }
+  }
+  console.debug('[Playlist Hero] "New playlist" title field not found');
 }
 
 function createSearch(list: HTMLElement): Enhanced {
@@ -85,9 +151,41 @@ function createSearch(list: HTMLElement): Enhanced {
   empty.textContent = 'No matching playlists';
   empty.hidden = true;
 
-  wrapper.append(input, empty);
+  // Shift+Enter hint inside the box, before the clear button; also clickable.
+  const create = document.createElement('button');
+  create.type = 'button';
+  create.className = 'ph-search__create';
+  create.title = 'Create a playlist with this name (Shift+Enter)';
+  create.hidden = true;
+  const kbd = document.createElement('kbd');
+  kbd.className = 'ph-search__kbd';
+  kbd.textContent = '⇧';
+  kbd.setAttribute('aria-label', 'Shift+Enter');
+  create.append(kbd, 'to create');
+  create.addEventListener('click', () => void createPlaylistFrom(list, input.value.trim()));
 
-  const state: Enhanced = { wrapper, input, empty, wasVisible: false };
+  // Our own clear button (the native one can't be placed after the hint).
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'ph-search__clear';
+  clear.title = 'Clear (Esc)';
+  clear.setAttribute('aria-label', 'Clear search');
+  clear.textContent = '\u00d7';
+  clear.hidden = true;
+
+  const field = document.createElement('div');
+  field.className = 'ph-search__field';
+  field.append(input, create, clear);
+
+  wrapper.append(field, empty);
+
+  const state: Enhanced = { wrapper, input, empty, create, clear, wasVisible: false };
+
+  clear.addEventListener('click', () => {
+    input.value = '';
+    applyFilter(list, state);
+    input.focus();
+  });
 
   input.addEventListener('input', () => applyFilter(list, state));
 
@@ -96,7 +194,10 @@ function createSearch(list: HTMLElement): Enhanced {
   input.addEventListener('keyup', stop);
   input.addEventListener('keypress', stop);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault();
+      void createPlaylistFrom(list, input.value.trim());
+    } else if (e.key === 'Enter') {
       e.preventDefault();
       const first = visibleRows(list)[0];
       if (first) rowClickTarget(first).click();

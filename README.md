@@ -2,7 +2,7 @@
 
 Chrome extension (WXT + Svelte 5) for YouTube playlists.
 
-- **Searchable save dialog:** adds a filter box to YouTube's own "Save to playlist" dialog. Type to filter, Enter toggles the first match, Esc clears.
+- **Searchable save dialog:** adds a filter box to YouTube's own "Save to playlist" dialog. Type to filter, Enter toggles the first match, Shift+Enter opens "New playlist" with the search text as its title, Esc clears.
 - **Hotkeys:** bind key combos to specific playlists. Pressing one on a video page (`/watch`, `/shorts`, `/live`) saves the video to that playlist. If you turn on **Close tab after save** for a hotkey, the tab closes after the save.
 - **Settings page:** opens from the toolbar icon or the extension's Options link.
 
