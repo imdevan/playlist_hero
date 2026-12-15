@@ -1,5 +1,6 @@
 import {
   BRIDGE_SOURCE,
+  REMOVE_BUTTONS_ATTR,
   type BridgeEnvelope,
   type BridgeEvent,
   type BridgePlaylist,
@@ -354,7 +355,18 @@ function panelRemoveEndpoint(row: Element, data: any): RemoveEndpoint | null {
   return { playlistId: panel.playlistId, actions: [{ action: 'ACTION_REMOVE_VIDEO', setVideoId }] };
 }
 
+/** Menu lookups by row data object: rows keep theirs until YouTube recycles them. */
+const menuEndpointCache = new WeakMap<object, RemoveEndpoint | null>();
+
 function menuRemoveEndpoint(data: any): RemoveEndpoint | null {
+  if (!data || typeof data !== 'object') return null;
+  if (menuEndpointCache.has(data)) return menuEndpointCache.get(data)!;
+  const found = walkMenu(data);
+  menuEndpointCache.set(data, found);
+  return found;
+}
+
+function walkMenu(data: any): RemoveEndpoint | null {
   let found: RemoveEndpoint | null = null;
   const visit = (node: any) => {
     if (found || !node || typeof node !== 'object') return;
@@ -374,25 +386,73 @@ function menuRemoveEndpoint(data: any): RemoveEndpoint | null {
   return found;
 }
 
+/**
+ * Adds trash buttons to playlist rows while the content script has enabled
+ * them (it sets REMOVE_BUTTONS_ATTR on <html>). Only rows touched by a
+ * mutation are re-checked: YouTube mutates the page every frame during
+ * playback, so rescanning every row each time is far too expensive.
+ */
 function renderRemoveButtons() {
+  const dirty = new Set<HTMLElement>();
+  let fullScan = false;
   let scheduled = false;
+  const flush = () => {
+    scheduled = false;
+    const rows = fullScan ? document.querySelectorAll<HTMLElement>(PLAYLIST_ROW) : dirty;
+    for (const row of rows) if (row.isConnected) syncRow(row);
+    dirty.clear();
+    fullScan = false;
+  };
   const schedule = () => {
     if (scheduled) return;
     scheduled = true;
-    requestAnimationFrame(() => {
-      scheduled = false;
-      for (const row of document.querySelectorAll(PLAYLIST_ROW)) syncRow(row as HTMLElement);
-    });
+    requestAnimationFrame(flush);
   };
-  const start = () => {
-    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
-    // YouTube swaps data into recycled rows on navigation without always
-    // touching the DOM we observe.
-    document.addEventListener('yt-navigate-finish', schedule);
+  const scanAll = () => {
+    fullScan = true;
     schedule();
   };
-  if (document.body) start();
-  else document.addEventListener('DOMContentLoaded', start, { once: true });
+
+  const observer = new MutationObserver((records) => {
+    if (fullScan) return;
+    for (const record of records) {
+      // A change inside a row (e.g. a recycled row re-rendering).
+      const target = record.target instanceof Element ? record.target : record.target.parentElement;
+      const row = target?.closest<HTMLElement>(PLAYLIST_ROW);
+      if (row) dirty.add(row);
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element)) continue;
+        if (node.matches(PLAYLIST_ROW)) dirty.add(node as HTMLElement);
+        else for (const r of node.querySelectorAll<HTMLElement>(PLAYLIST_ROW)) dirty.add(r);
+      }
+    }
+    if (dirty.size) schedule();
+  });
+
+  let running = false;
+  const sync = () => {
+    const enabled = document.documentElement.hasAttribute(REMOVE_BUTTONS_ATTR);
+    if (enabled === running || !document.body) return;
+    running = enabled;
+    if (enabled) {
+      observer.observe(document.body, { childList: true, subtree: true });
+      scanAll();
+    } else {
+      // Leftover buttons are hidden by CSS while the attribute is unset.
+      observer.disconnect();
+      dirty.clear();
+    }
+  };
+
+  // YouTube swaps data into recycled rows on navigation without always
+  // touching the DOM we observe.
+  document.addEventListener('yt-navigate-finish', () => running && scanAll());
+  new MutationObserver(sync).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: [REMOVE_BUTTONS_ATTR],
+  });
+  if (document.body) sync();
+  else document.addEventListener('DOMContentLoaded', sync, { once: true });
 }
 
 function syncRow(row: HTMLElement) {
@@ -435,24 +495,30 @@ async function removeRow(row: HTMLElement, button: HTMLButtonElement) {
   const data = rowData(row);
   const endpoint = findRemoveEndpoint(row, data);
   const title = textOf(data?.title) || 'video';
-  const emit = (ok: boolean, error?: string) => {
-    const event: VideoRemovedEvent = { kind: 'videoRemoved', ok, title, error };
+  const videoId: string = data?.videoId ?? '';
+  const emit = (event: VideoRemovedEvent) =>
     window.postMessage({ source: BRIDGE_SOURCE, dir: 'evt', id: '', event } satisfies BridgeEnvelope, location.origin);
-  };
-  if (!endpoint) return emit(false, 'this playlist cannot be edited');
+  if (!endpoint) return emit({ kind: 'videoRemoved', state: 'error', title, error: 'this playlist cannot be edited' });
 
+  // Optimistic: hide the row now, put it back if YouTube refuses.
   button.disabled = true;
+  row.setAttribute(REMOVED_ATTR, videoId);
+  row.style.display = 'none';
+  emit({ kind: 'videoRemoved', state: 'pending', title });
   try {
     const res = await innertube('browse/edit_playlist', {
       playlistId: endpoint.playlistId,
       actions: endpoint.actions,
     });
     if (res?.status && res.status !== 'STATUS_SUCCEEDED') throw new Error(`status ${res.status}`);
-    row.setAttribute(REMOVED_ATTR, data?.videoId ?? '');
-    row.style.display = 'none';
-    emit(true);
+    emit({ kind: 'videoRemoved', state: 'done', title });
   } catch (err) {
-    emit(false, err instanceof Error ? err.message : String(err));
+    // Only restore if the row wasn't recycled for another video meanwhile.
+    if (row.getAttribute(REMOVED_ATTR) === videoId) {
+      row.removeAttribute(REMOVED_ATTR);
+      row.style.display = '';
+    }
+    emit({ kind: 'videoRemoved', state: 'error', title, error: err instanceof Error ? err.message : String(err) });
   } finally {
     button.disabled = false;
   }

@@ -343,6 +343,28 @@ function scan(opts: SearchOptions) {
   if (!anyVisible && fitted.size) unfitAll();
 }
 
+/**
+ * Whether a mutation can affect a Save dialog. YouTube mutates the page
+ * constantly (the player restyles itself every frame), so scanning on every
+ * mutation would burn CPU; this check must stay cheap.
+ */
+function isRelevant(record: MutationRecord): boolean {
+  const target = record.target;
+  // Inside or around a list we enhanced: rows changed, or the dialog was
+  // shown, hidden, resized or re-rendered.
+  for (const list of enhanced.keys()) {
+    if (list.contains(target) || target.contains(list)) return true;
+  }
+  if (record.type !== 'childList') return false;
+  for (const node of record.addedNodes) {
+    if (node instanceof Element && (node.matches(ROW_SELECTOR) || node.querySelector(ROW_SELECTOR))) return true;
+  }
+  for (const node of record.removedNodes) {
+    for (const list of enhanced.keys()) if (node.contains(list)) return true;
+  }
+  return false;
+}
+
 /** Starts watching the page. Returns a function that stops and cleans up. */
 export function startPlaylistSearch(opts: SearchOptions): () => void {
   let scheduled = false;
@@ -355,7 +377,9 @@ export function startPlaylistSearch(opts: SearchOptions): () => void {
     });
   };
 
-  const observer = new MutationObserver(schedule);
+  const observer = new MutationObserver((records) => {
+    if (!scheduled && records.some(isRelevant)) schedule();
+  });
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,

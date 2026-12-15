@@ -41,10 +41,13 @@ export interface PlaylistEditEvent {
   addedVideoIds: string[];
 }
 
-/** The page script's trash button removed (or failed to remove) a video. */
+/**
+ * Progress of a removal started with the page script's trash button: pending
+ * as soon as the row is hidden, then done or error once YouTube answers.
+ */
 export interface VideoRemovedEvent {
   kind: 'videoRemoved';
-  ok: boolean;
+  state: 'pending' | 'done' | 'error';
   title: string;
   error?: string;
 }

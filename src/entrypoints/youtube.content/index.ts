@@ -32,9 +32,17 @@ export default defineContentScript({
     const syncRemoveButtons = () =>
       document.documentElement.toggleAttribute(REMOVE_BUTTONS_ATTR, settings.removeButtonEnabled);
     syncRemoveButtons();
+    let removing = 0;
     const unsubscribeRemoved = onVideoRemoved((e) => {
-      if (e.ok) toast(`Removed "${e.title}"`, 'success');
-      else toast(`Could not remove "${e.title}": ${e.error ?? 'unknown error'}`, 'error');
+      if (e.state === 'pending') {
+        removing++;
+        toast(removing > 1 ? `Removing ${removing} videos…` : `Removing "${e.title}"…`, 'loading', 0);
+        return;
+      }
+      removing = Math.max(0, removing - 1);
+      if (e.state === 'error') toast(`Could not remove "${e.title}": ${e.error ?? 'unknown error'}`, 'error', 4000);
+      else if (removing > 0) toast(`Removing ${removing} more…`, 'loading', 0);
+      else toast(`Removed "${e.title}"`, 'success');
     });
 
     const unwatch = settingsItem.watch((value) => {

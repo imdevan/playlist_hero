@@ -158,6 +158,29 @@ html[dark] .ph-search {
   background: #b3261e;
 }
 
+.ph-toast[data-kind='loading'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ph-toast[data-kind='loading']::before {
+  content: '';
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: ph-spin 700ms linear infinite;
+}
+
+@keyframes ph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Save dialog opened with its anchor off-screen: see fitDialog() in search.ts. */
 tp-yt-iron-dropdown[data-ph-fit] {
   top: var(--ph-top) !important;

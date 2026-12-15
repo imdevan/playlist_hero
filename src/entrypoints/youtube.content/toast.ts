@@ -1,7 +1,8 @@
 let el: HTMLDivElement | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-export function toast(message: string, kind: 'info' | 'success' | 'error' = 'info', ms = 2500) {
+/** Shows a toast. `ms` = 0 keeps it up until the next toast replaces it. */
+export function toast(message: string, kind: 'info' | 'success' | 'error' | 'loading' = 'info', ms = 2500) {
   if (!el || !el.isConnected) {
     el = document.createElement('div');
     el.className = 'ph-toast';
@@ -12,5 +13,5 @@ export function toast(message: string, kind: 'info' | 'success' | 'error' = 'inf
   el.dataset.kind = kind;
   el.classList.add('ph-toast--visible');
   clearTimeout(timer);
-  timer = setTimeout(() => el?.classList.remove('ph-toast--visible'), ms);
+  if (ms > 0) timer = setTimeout(() => el?.classList.remove('ph-toast--visible'), ms);
 }
