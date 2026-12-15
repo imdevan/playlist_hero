@@ -1,0 +1,43 @@
+export interface Playlist {
+  id: string;
+  title: string;
+}
+
+export interface Binding {
+  id: string;
+  /** Normalized combo, e.g. "Alt+Shift+1". Empty = not set yet. */
+  combo: string;
+  playlistId: string;
+  playlistTitle: string;
+  /** Close the tab after the video was saved. */
+  closeTab: boolean;
+}
+
+export interface Settings {
+  bindings: Binding[];
+  /** Inject a search box into YouTube's "Save to playlist" dialog. */
+  searchEnabled: boolean;
+  /** Focus the search box when the dialog opens. */
+  searchAutofocus: boolean;
+  /** Show an on-page toast after a hotkey save. */
+  showToast: boolean;
+  /** Delay before closing the tab, so the toast is visible (ms). */
+  closeDelayMs: number;
+}
+
+export interface PlaylistCache {
+  playlists: Playlist[];
+  updatedAt: number;
+}
+
+/** Messages sent to the background service worker. */
+export type BackgroundMessage =
+  | { type: 'closeTab' }
+  | { type: 'refreshPlaylists' };
+
+/** Messages sent from background to the YouTube content script. */
+export type ContentMessage = { type: 'refreshPlaylists' };
+
+export type RefreshResult =
+  | { ok: true; count: number }
+  | { ok: false; error: string };

@@ -1,0 +1,163 @@
+import { BRIDGE_SOURCE, type BridgeEnvelope, type BridgePlaylist, type BridgeRequest } from '@/lib/bridge';
+
+/**
+ * Runs in YouTube's own JS world. Talks to YouTube's InnerTube API with the
+ * signed-in user's session (the same endpoints the native "Save" dialog uses).
+ */
+export default defineContentScript({
+  matches: ['https://www.youtube.com/*'],
+  world: 'MAIN',
+  runAt: 'document_start',
+  main() {
+    window.addEventListener('message', async (event) => {
+      if (event.source !== window) return;
+      const msg = event.data as BridgeEnvelope;
+      if (!msg || msg.source !== BRIDGE_SOURCE || msg.dir !== 'req' || !msg.request) return;
+
+      const reply = (data: Partial<BridgeEnvelope>) =>
+        window.postMessage(
+          { source: BRIDGE_SOURCE, dir: 'res', id: msg.id, ...data } satisfies BridgeEnvelope,
+          location.origin,
+        );
+
+      try {
+        reply({ ok: true, result: await handle(msg.request) });
+      } catch (err) {
+        reply({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    });
+  },
+});
+
+async function handle(req: BridgeRequest): Promise<unknown> {
+  switch (req.kind) {
+    case 'ping':
+      return 'pong';
+    case 'getPlaylists':
+      return getPlaylists(req.videoId);
+    case 'addToPlaylist':
+      return addToPlaylist(req.videoId, req.playlistId);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// InnerTube helpers
+
+interface YtCfg {
+  get?: (key: string) => unknown;
+  data_?: Record<string, unknown>;
+}
+
+function cfg<T = unknown>(key: string): T | undefined {
+  const yt = (window as unknown as { ytcfg?: YtCfg }).ytcfg;
+  if (!yt) return undefined;
+  return (yt.get?.(key) ?? yt.data_?.[key]) as T | undefined;
+}
+
+function getCookie(name: string): string | undefined {
+  for (const part of document.cookie.split('; ')) {
+    const eq = part.indexOf('=');
+    if (part.slice(0, eq) === name) return decodeURIComponent(part.slice(eq + 1));
+  }
+  return undefined;
+}
+
+async function sha1Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(input));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function authorizationHeader(): Promise<string> {
+  const ts = Math.floor(Date.now() / 1000);
+  const origin = location.origin;
+  const hash = async (secret: string) => `${ts}_${await sha1Hex(`${ts} ${secret} ${origin}`)}`;
+
+  const parts: string[] = [];
+  const sapisid = getCookie('SAPISID') ?? getCookie('__Secure-3PAPISID');
+  if (sapisid) parts.push(`SAPISIDHASH ${await hash(sapisid)}`);
+  const p1 = getCookie('__Secure-1PAPISID');
+  if (p1) parts.push(`SAPISID1PHASH ${await hash(p1)}`);
+  const p3 = getCookie('__Secure-3PAPISID');
+  if (p3) parts.push(`SAPISID3PHASH ${await hash(p3)}`);
+
+  if (!parts.length) throw new Error('Not signed in to YouTube');
+  return parts.join(' ');
+}
+
+async function innertube<T = any>(endpoint: string, body: Record<string, unknown>): Promise<T> {
+  const context = cfg<Record<string, unknown>>('INNERTUBE_CONTEXT');
+  if (!context) throw new Error('YouTube config not loaded yet, try again');
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: await authorizationHeader(),
+    'X-Origin': location.origin,
+    'X-Goog-AuthUser': String(cfg('SESSION_INDEX') ?? '0'),
+    'X-Youtube-Client-Name': String(cfg('INNERTUBE_CONTEXT_CLIENT_NAME') ?? '1'),
+    'X-Youtube-Client-Version': String(cfg('INNERTUBE_CLIENT_VERSION') ?? ''),
+  };
+  const pageId = cfg<string>('DELEGATED_SESSION_ID');
+  if (pageId) headers['X-Goog-PageId'] = pageId; // brand accounts
+
+  const apiKey = cfg<string>('INNERTUBE_API_KEY');
+  const url = `/youtubei/v1/${endpoint}?prettyPrint=false${apiKey ? `&key=${apiKey}` : ''}`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify({ context, ...body }),
+  });
+  if (!res.ok) throw new Error(`YouTube API error ${res.status}`);
+  return res.json();
+}
+
+function textOf(node: any): string {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (node.simpleText) return node.simpleText;
+  if (Array.isArray(node.runs)) return node.runs.map((r: any) => r.text).join('');
+  if (typeof node.content === 'string') return node.content;
+  return '';
+}
+
+/** Walks the response looking for playlist option entries (format-tolerant). */
+function collectPlaylists(root: unknown): BridgePlaylist[] {
+  const out = new Map<string, BridgePlaylist>();
+  const visit = (node: any) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (typeof node.playlistId === 'string' && 'containsSelectedVideos' in node) {
+      out.set(node.playlistId, {
+        id: node.playlistId,
+        title: textOf(node.title) || node.playlistId,
+        containsVideo: node.containsSelectedVideos === 'ALL',
+      });
+      return;
+    }
+    for (const value of Object.values(node)) visit(value);
+  };
+  visit(root);
+  return [...out.values()];
+}
+
+async function getPlaylists(videoId: string): Promise<BridgePlaylist[]> {
+  const data = await innertube('playlist/get_add_to_playlist', {
+    videoIds: [videoId],
+    excludeWatchLater: false,
+  });
+  const playlists = collectPlaylists(data);
+  if (!playlists.length) throw new Error('Could not read your playlists');
+  return playlists;
+}
+
+async function addToPlaylist(videoId: string, playlistId: string): Promise<true> {
+  const data = await innertube('browse/edit_playlist', {
+    playlistId,
+    actions: [{ addedVideoId: videoId, action: 'ACTION_ADD_VIDEO' }],
+  });
+  if (data?.status && data.status !== 'STATUS_SUCCEEDED') {
+    throw new Error(`Save failed (${data.status})`);
+  }
+  return true;
+}
