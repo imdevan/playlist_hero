@@ -115,8 +115,9 @@
       <div>
         <h2>Hotkeys</h2>
         <p class="muted">
-          Press a hotkey on a video page to save the video to that playlist. Hotkeys don't fire
-          while you're typing in a text field.
+          Press a hotkey on a video page to save the video to that playlist. With “Choose a
+          playlist”, the hotkey opens YouTube's playlist selector instead, and “Close tab” closes the
+          tab once you pick a playlist. Hotkeys don't fire while you're typing in a text field.
         </p>
       </div>
       <button type="button" class="primary" onclick={addBinding}>Add hotkey</button>
@@ -148,7 +149,7 @@
                   value={binding.playlistId}
                   onchange={(e) => choosePlaylist(binding, e.currentTarget.value)}
                 >
-                  <option value="" disabled>Choose a playlist…</option>
+                  <option value="">Choose a playlist</option>
                   {#if binding.playlistId && !cache.playlists.some((p) => p.id === binding.playlistId)}
                     <option value={binding.playlistId}>{binding.playlistTitle} (not in cache)</option>
                   {/if}

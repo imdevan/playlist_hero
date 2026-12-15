@@ -37,7 +37,31 @@ async function handle(req: BridgeRequest): Promise<unknown> {
       return getPlaylists(req.videoId);
     case 'addToPlaylist':
       return addToPlaylist(req.videoId, req.playlistId);
+    case 'openSaveDialog':
+      return openSaveDialog(req.videoId);
   }
+}
+
+/**
+ * Asks YouTube's app shell to run the same command its "Save" button runs,
+ * which opens the native "Save to playlist" dialog. Language-independent and
+ * works even when the Save button is tucked into the overflow menu.
+ */
+function openSaveDialog(videoId: string): boolean {
+  const app = document.querySelector('ytd-app');
+  if (!app) return false;
+  app.dispatchEvent(
+    new CustomEvent('yt-action', {
+      bubbles: true,
+      composed: true,
+      detail: {
+        actionName: 'yt-service-request',
+        args: [app, { addToPlaylistServiceEndpoint: { videoId } }],
+        returnValue: [],
+      },
+    }),
+  );
+  return true;
 }
 
 // ---------------------------------------------------------------------------

@@ -8,7 +8,8 @@ export const BRIDGE_SOURCE = 'playlist-hero';
 export type BridgeRequest =
   | { kind: 'ping' }
   | { kind: 'getPlaylists'; videoId: string }
-  | { kind: 'addToPlaylist'; videoId: string; playlistId: string };
+  | { kind: 'addToPlaylist'; videoId: string; playlistId: string }
+  | { kind: 'openSaveDialog'; videoId: string };
 
 export interface BridgePlaylist {
   id: string;

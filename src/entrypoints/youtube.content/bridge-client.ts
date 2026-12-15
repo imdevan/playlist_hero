@@ -65,3 +65,8 @@ export async function addToPlaylist(videoId: string, playlistId: string): Promis
   await whenReady();
   await send({ kind: 'addToPlaylist', videoId, playlistId });
 }
+
+export async function openSaveDialog(videoId: string): Promise<void> {
+  await whenReady();
+  await send({ kind: 'openSaveDialog', videoId });
+}

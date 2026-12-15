@@ -7,9 +7,13 @@ export interface Binding {
   id: string;
   /** Normalized combo, e.g. "Alt+Shift+1". Empty = not set yet. */
   combo: string;
+  /** Empty = "Choose a playlist": open YouTube's Save dialog instead. */
   playlistId: string;
   playlistTitle: string;
-  /** Close the tab after the video was saved. */
+  /**
+   * Close the tab after the video was saved. In "choose" mode, closes once
+   * the user adds the video to a playlist in the dialog.
+   */
   closeTab: boolean;
 }
 

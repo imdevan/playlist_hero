@@ -10,7 +10,7 @@
 
 const LEGACY_ROW = 'ytd-playlist-add-to-option-renderer';
 const NEW_ROW = 'toggleable-list-item-view-model';
-const ROW_SELECTOR = `${LEGACY_ROW}, ${NEW_ROW}`;
+export const ROW_SELECTOR = `${LEGACY_ROW}, ${NEW_ROW}`;
 
 interface Enhanced {
   wrapper: HTMLDivElement;
@@ -115,6 +115,11 @@ function createSearch(list: HTMLElement): Enhanced {
 
 function isVisible(el: HTMLElement): boolean {
   return el.isConnected && el.getClientRects().length > 0;
+}
+
+/** Whether a "Save to playlist" dialog is currently open. */
+export function isSaveDialogOpen(): boolean {
+  return [...document.querySelectorAll<HTMLElement>(ROW_SELECTOR)].some(isVisible);
 }
 
 function scan(opts: SearchOptions) {
