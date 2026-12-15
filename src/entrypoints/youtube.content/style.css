@@ -167,3 +167,47 @@ tp-yt-iron-dropdown[data-ph-fit] {
 [data-ph-fit]:not(tp-yt-iron-dropdown) {
   max-height: var(--ph-max-height) !important;
 }
+
+/* Trash button the page script adds next to a playlist row's ⋮ menu. */
+.ph-remove {
+  --ph-text: #0f0f0f;
+  --ph-hover-bg: rgba(0, 0, 0, 0.1);
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  color: var(--ph-text);
+  background: none;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+html[dark] .ph-remove {
+  --ph-text: #f1f1f1;
+  --ph-hover-bg: rgba(255, 255, 255, 0.2);
+}
+
+html[data-ph-remove-buttons] .ph-remove {
+  display: flex;
+}
+
+html[data-ph-remove-buttons] #menu:has(> .ph-remove) {
+  display: flex;
+  align-items: center;
+}
+
+.ph-remove:hover {
+  color: #e53935;
+  background: var(--ph-hover-bg);
+}
+
+.ph-remove:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}

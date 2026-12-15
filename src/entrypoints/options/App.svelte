@@ -186,6 +186,14 @@
   </section>
 
   <section>
+    <h2>Playlists</h2>
+    <label class="row">
+      <input type="checkbox" bind:checked={settings.removeButtonEnabled} />
+      <span>Show a trash button next to each video's “⋮” menu in your playlists</span>
+    </label>
+  </section>
+
+  <section>
     <h2>Feedback</h2>
     <label class="row">
       <input type="checkbox" bind:checked={settings.showToast} />

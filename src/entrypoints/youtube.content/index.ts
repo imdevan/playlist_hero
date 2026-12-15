@@ -2,7 +2,8 @@ import './style.css';
 import { comboFromEvent, isEditableTarget } from '@/lib/hotkey';
 import { DEFAULT_SETTINGS, getSettings, playlistCacheItem, settingsItem } from '@/lib/storage';
 import type { BackgroundMessage, Binding, ContentMessage, RefreshResult, Settings } from '@/lib/types';
-import { addToPlaylist, getPlaylists, onPlaylistEdit, openSaveDialog } from './bridge-client';
+import { REMOVE_BUTTONS_ATTR } from '@/lib/bridge';
+import { addToPlaylist, getPlaylists, onPlaylistEdit, onVideoRemoved, openSaveDialog } from './bridge-client';
 import { isSaveDialogOpen, ROW_SELECTOR, startPlaylistSearch } from './search';
 import { toast } from './toast';
 import { currentVideoId, FALLBACK_VIDEO_ID } from './video';
@@ -26,13 +27,26 @@ export default defineContentScript({
     };
     syncSearch();
 
+    // The page script renders the trash buttons; CSS shows them only while
+    // this attribute is set.
+    const syncRemoveButtons = () =>
+      document.documentElement.toggleAttribute(REMOVE_BUTTONS_ATTR, settings.removeButtonEnabled);
+    syncRemoveButtons();
+    const unsubscribeRemoved = onVideoRemoved((e) => {
+      if (e.ok) toast(`Removed "${e.title}"`, 'success');
+      else toast(`Could not remove "${e.title}": ${e.error ?? 'unknown error'}`, 'error');
+    });
+
     const unwatch = settingsItem.watch((value) => {
       settings = { ...DEFAULT_SETTINGS, ...value };
       syncSearch();
+      syncRemoveButtons();
     });
     ctx.onInvalidated(() => {
       unwatch();
+      unsubscribeRemoved();
       stopSearch?.();
+      document.documentElement.removeAttribute(REMOVE_BUTTONS_ATTR);
     });
 
     // --- Hotkeys -----------------------------------------------------------

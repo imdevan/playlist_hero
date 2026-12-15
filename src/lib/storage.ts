@@ -5,6 +5,7 @@ export const DEFAULT_SETTINGS: Settings = {
   bindings: [],
   searchEnabled: true,
   searchAutofocus: true,
+  removeButtonEnabled: true,
   showToast: true,
   closeDelayMs: 600,
 };

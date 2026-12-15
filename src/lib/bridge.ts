@@ -30,11 +30,24 @@ export interface BridgeEnvelope {
   event?: BridgeEvent;
 }
 
+export type BridgeEvent = PlaylistEditEvent | VideoRemovedEvent;
+
 /** A playlist edit YouTube's own UI made (seen by wrapping the page's fetch). */
-export interface BridgeEvent {
+export interface PlaylistEditEvent {
   kind: 'playlistEdit';
   endpoint: string;
   ok: boolean;
   playlistId?: string;
   addedVideoIds: string[];
 }
+
+/** The page script's trash button removed (or failed to remove) a video. */
+export interface VideoRemovedEvent {
+  kind: 'videoRemoved';
+  ok: boolean;
+  title: string;
+  error?: string;
+}
+
+/** Attribute on <html> the content script sets while trash buttons are enabled. */
+export const REMOVE_BUTTONS_ATTR = 'data-ph-remove-buttons';

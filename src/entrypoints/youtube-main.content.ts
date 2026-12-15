@@ -4,6 +4,7 @@ import {
   type BridgeEvent,
   type BridgePlaylist,
   type BridgeRequest,
+  type VideoRemovedEvent,
 } from '@/lib/bridge';
 
 /**
@@ -16,6 +17,7 @@ export default defineContentScript({
   runAt: 'document_start',
   main() {
     watchPlaylistEdits();
+    renderRemoveButtons();
     window.addEventListener('message', async (event) => {
       if (event.source !== window) return;
       const msg = event.data as BridgeEnvelope;
@@ -291,4 +293,167 @@ async function addToPlaylist(videoId: string, playlistId: string): Promise<true>
     throw new Error(`Save failed (${data.status})`);
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Trash buttons on playlist rows
+
+/** Rows of a playlist page, and of the playlist panel next to a video. */
+const PLAYLIST_ROW = 'ytd-playlist-video-renderer, ytd-playlist-panel-video-renderer';
+const REMOVE_BUTTON = 'ph-remove';
+/** Set on a row we hid after removing its video; holds that video's id. */
+const REMOVED_ATTR = 'data-ph-removed';
+
+const TRASH_PATH = 'M11 17H9V8h2v9zm4-9h-2v9h2V8zm4-4v1h-1v16H6V5H5V4h4V3h6v1h4zm-2 1H7v15h10V5z';
+
+/** Built with DOM calls: YouTube enforces Trusted Types, so innerHTML throws here. */
+function trashIcon(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '24');
+  svg.setAttribute('height', '24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('fill', 'currentColor');
+  path.setAttribute('d', TRASH_PATH);
+  svg.append(path);
+  return svg;
+}
+
+interface RemoveEndpoint {
+  playlistId: string;
+  actions: { action: string; setVideoId?: string; removedVideoId?: string }[];
+}
+
+/** Polymer keeps a renderer's data on `.data` (older builds: `__data.data`). */
+function rowData(row: Element): any {
+  return (row as any).data ?? (row as any).__data?.data;
+}
+
+/**
+ * The "Remove from playlist" command in the row's own ⋮ menu. YouTube puts it
+ * there only when the user can edit the playlist, so its presence decides
+ * whether the row gets a trash button.
+ */
+function findRemoveEndpoint(row: Element, data: any): RemoveEndpoint | null {
+  return menuRemoveEndpoint(data) ?? panelRemoveEndpoint(row, data);
+}
+
+/**
+ * Watch-page playlist panel: its rows' ⋮ menus don't carry the remove command,
+ * but the panel says whether the playlist is editable and each row has the
+ * id of its playlist entry, which is all the remove request needs.
+ */
+function panelRemoveEndpoint(row: Element, data: any): RemoveEndpoint | null {
+  const setVideoId = data?.playlistSetVideoId;
+  if (!setVideoId || !row.matches('ytd-playlist-panel-video-renderer')) return null;
+  const panel = rowData(row.closest('ytd-playlist-panel-renderer') ?? row);
+  if (!panel?.isEditable || !panel.playlistId) return null;
+  return { playlistId: panel.playlistId, actions: [{ action: 'ACTION_REMOVE_VIDEO', setVideoId }] };
+}
+
+function menuRemoveEndpoint(data: any): RemoveEndpoint | null {
+  let found: RemoveEndpoint | null = null;
+  const visit = (node: any) => {
+    if (found || !node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(visit);
+    const edit = node.playlistEditEndpoint;
+    if (
+      edit?.playlistId &&
+      Array.isArray(edit.actions) &&
+      edit.actions.some((a: any) => a?.action === 'ACTION_REMOVE_VIDEO')
+    ) {
+      found = { playlistId: edit.playlistId, actions: edit.actions };
+      return;
+    }
+    for (const value of Object.values(node)) visit(value);
+  };
+  visit(data?.menu);
+  return found;
+}
+
+function renderRemoveButtons() {
+  let scheduled = false;
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      for (const row of document.querySelectorAll(PLAYLIST_ROW)) syncRow(row as HTMLElement);
+    });
+  };
+  const start = () => {
+    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+    // YouTube swaps data into recycled rows on navigation without always
+    // touching the DOM we observe.
+    document.addEventListener('yt-navigate-finish', schedule);
+    schedule();
+  };
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
+}
+
+function syncRow(row: HTMLElement) {
+  const data = rowData(row);
+  const removable = !!findRemoveEndpoint(row, data);
+
+  // A recycled row now showing another video: undo our hiding.
+  const removedId = row.getAttribute(REMOVED_ATTR);
+  if (removedId && removedId !== data?.videoId) {
+    row.removeAttribute(REMOVED_ATTR);
+    row.style.display = '';
+  }
+
+  const menu = row.querySelector<HTMLElement>(':scope #menu');
+  const existing = row.querySelector<HTMLButtonElement>(`.${REMOVE_BUTTON}`);
+  if (!removable || !menu) {
+    existing?.remove();
+    return;
+  }
+  if (existing && existing.parentElement === menu) return;
+  existing?.remove();
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = REMOVE_BUTTON;
+  button.title = 'Remove from playlist';
+  button.setAttribute('aria-label', 'Remove from playlist');
+  button.append(trashIcon());
+  button.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    void removeRow(row, button);
+  });
+  menu.prepend(button);
+}
+
+async function removeRow(row: HTMLElement, button: HTMLButtonElement) {
+  if (button.disabled) return;
+  // Read at click time: rows are recycled, so the data may have changed.
+  const data = rowData(row);
+  const endpoint = findRemoveEndpoint(row, data);
+  const title = textOf(data?.title) || 'video';
+  const emit = (ok: boolean, error?: string) => {
+    const event: VideoRemovedEvent = { kind: 'videoRemoved', ok, title, error };
+    window.postMessage({ source: BRIDGE_SOURCE, dir: 'evt', id: '', event } satisfies BridgeEnvelope, location.origin);
+  };
+  if (!endpoint) return emit(false, 'this playlist cannot be edited');
+
+  button.disabled = true;
+  try {
+    const res = await innertube('browse/edit_playlist', {
+      playlistId: endpoint.playlistId,
+      actions: endpoint.actions,
+    });
+    if (res?.status && res.status !== 'STATUS_SUCCEEDED') throw new Error(`status ${res.status}`);
+    row.setAttribute(REMOVED_ATTR, data?.videoId ?? '');
+    row.style.display = 'none';
+    emit(true);
+  } catch (err) {
+    emit(false, err instanceof Error ? err.message : String(err));
+  } finally {
+    button.disabled = false;
+  }
 }

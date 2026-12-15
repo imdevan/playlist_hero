@@ -23,6 +23,8 @@ export interface Settings {
   searchEnabled: boolean;
   /** Focus the search box when the dialog opens. */
   searchAutofocus: boolean;
+  /** Show a trash button on rows of playlists the user can edit. */
+  removeButtonEnabled: boolean;
   /** Show an on-page toast after a hotkey save. */
   showToast: boolean;
   /** Delay before closing the tab, so the toast is visible (ms). */

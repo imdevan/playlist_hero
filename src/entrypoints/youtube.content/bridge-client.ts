@@ -4,6 +4,8 @@ import {
   type BridgeEvent,
   type BridgePlaylist,
   type BridgeRequest,
+  type PlaylistEditEvent,
+  type VideoRemovedEvent,
 } from '@/lib/bridge';
 
 const eventListeners = new Set<(e: BridgeEvent) => void>();
@@ -84,7 +86,16 @@ export async function openSaveDialog(videoId: string): Promise<void> {
 }
 
 /** Subscribes to playlist edits made by YouTube's own UI. Returns unsubscribe. */
-export function onPlaylistEdit(cb: (e: BridgeEvent) => void): () => void {
+export function onPlaylistEdit(cb: (e: PlaylistEditEvent) => void): () => void {
+  return onEvent((e) => e.kind === 'playlistEdit' && cb(e));
+}
+
+/** Subscribes to removals made with the page script's trash buttons. */
+export function onVideoRemoved(cb: (e: VideoRemovedEvent) => void): () => void {
+  return onEvent((e) => e.kind === 'videoRemoved' && cb(e));
+}
+
+function onEvent(cb: (e: BridgeEvent) => void): () => void {
   listen();
   eventListeners.add(cb);
   return () => eventListeners.delete(cb);
