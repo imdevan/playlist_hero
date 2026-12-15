@@ -113,6 +113,81 @@ function createSearch(list: HTMLElement): Enhanced {
   return state;
 }
 
+const VIEWPORT_MARGIN = 12;
+const FIT_ATTR = 'data-ph-fit';
+const fitted = new Set<HTMLElement>();
+
+function dialogParts(list: HTMLElement) {
+  const dropdown = list.closest<HTMLElement>('tp-yt-iron-dropdown');
+  const container = list.parentElement;
+  if (!dropdown || !container) return null;
+  // Nearest ancestor whose inline max-height is YouTube's viewport cap.
+  let sheet: HTMLElement | null = null;
+  for (let el = container.parentElement; el && el !== dropdown; el = el.parentElement) {
+    if (el.style.maxHeight || el.hasAttribute(FIT_ATTR)) {
+      sheet = el;
+      break;
+    }
+  }
+  return sheet ? { dropdown, container, sheet } : null;
+}
+
+function setVar(el: HTMLElement, name: string, px: number) {
+  const value = `${Math.round(px)}px`;
+  if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+  if (!el.hasAttribute(FIT_ATTR)) el.setAttribute(FIT_ATTR, '');
+  fitted.add(el);
+}
+
+/**
+ * YouTube caps the dialog's height to the space between its anchor (the Save
+ * button) and the viewport edge. When the dialog opens while that button is
+ * off-screen (e.g. via hotkey), that space is tiny or zero, and our search box
+ * eats what's left, so the list collapses to a sliver. In that case, override
+ * the cap and slide the dialog up so it fits the viewport. Overrides are
+ * `!important` CSS (see style.css) because YouTube keeps re-applying its own
+ * inline values. The height cap only ever grows, so filtering doesn't make
+ * the dialog jump around.
+ */
+function fitDialog(list: HTMLElement) {
+  const parts = dialogParts(list);
+  if (!parts) return;
+  const { dropdown, container, sheet } = parts;
+
+  // YouTube's layout squeezes the content area (down to 0px) rather than
+  // letting it overflow, so compare what its children need to what it got.
+  let needed = 0;
+  for (const child of container.children) needed += (child as HTMLElement).offsetHeight;
+  const missing = needed - container.clientHeight;
+
+  if (!sheet.hasAttribute(FIT_ATTR) && missing <= 1) return; // YouTube's layout is fine
+
+  const avail = window.innerHeight - 2 * VIEWPORT_MARGIN;
+  const current = sheet.getBoundingClientRect().height;
+  const prev = parseFloat(sheet.style.getPropertyValue('--ph-max-height')) || 0;
+  setVar(sheet, '--ph-max-height', Math.min(Math.max(prev, current + Math.max(0, missing)), avail));
+
+  const rect = dropdown.getBoundingClientRect();
+  const maxTop = window.innerHeight - VIEWPORT_MARGIN - rect.height;
+  const prevTop = parseFloat(dropdown.style.getPropertyValue('--ph-top'));
+  const top = Math.max(VIEWPORT_MARGIN, Math.min(Number.isNaN(prevTop) ? rect.top : prevTop, maxTop));
+  setVar(dropdown, '--ph-top', top);
+}
+
+/**
+ * Drops our size/position overrides so YouTube's own layout applies again.
+ * The dropdown is shared with YouTube's other popups, so this must run
+ * whenever the Save dialog goes away.
+ */
+function unfitAll() {
+  for (const el of fitted) {
+    el.removeAttribute(FIT_ATTR);
+    el.style.removeProperty('--ph-max-height');
+    el.style.removeProperty('--ph-top');
+  }
+  fitted.clear();
+}
+
 function isVisible(el: HTMLElement): boolean {
   return el.isConnected && el.getClientRects().length > 0;
 }
@@ -136,6 +211,7 @@ function scan(opts: SearchOptions) {
     if (row.parentElement) lists.add(row.parentElement);
   }
 
+  let anyVisible = false;
   for (const list of lists) {
     let state = enhanced.get(list);
     if (!state) {
@@ -157,8 +233,13 @@ function scan(opts: SearchOptions) {
       }
     }
     state.wasVisible = visible;
-    if (visible) applyFilter(list, state);
+    if (visible) {
+      anyVisible = true;
+      applyFilter(list, state);
+      fitDialog(list);
+    }
   }
+  if (!anyVisible && fitted.size) unfitAll();
 }
 
 /** Starts watching the page. Returns a function that stops and cleans up. */
@@ -190,5 +271,6 @@ export function startPlaylistSearch(opts: SearchOptions): () => void {
       for (const row of rowsOf(list)) row.style.display = '';
     }
     enhanced.clear();
+    unfitAll();
   };
 }

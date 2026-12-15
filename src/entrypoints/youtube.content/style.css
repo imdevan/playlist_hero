@@ -59,3 +59,13 @@
 .ph-toast[data-kind='error'] {
   background: #b3261e;
 }
+
+/* Save dialog opened with its anchor off-screen: see fitDialog() in search.ts. */
+tp-yt-iron-dropdown[data-ph-fit] {
+  top: var(--ph-top) !important;
+  bottom: auto !important;
+}
+
+[data-ph-fit]:not(tp-yt-iron-dropdown) {
+  max-height: var(--ph-max-height) !important;
+}
