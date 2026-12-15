@@ -83,7 +83,7 @@
 
 <main>
   <header>
-    <h1>Playlist Hero</h1>
+    <h1><img class="logo" src="/icon/48.png" alt="" width="32" height="32" />Playlist Hero</h1>
     <span class="saved" class:visible={savedFlash}>Saved</span>
   </header>
 
@@ -207,13 +207,19 @@
   }
   header {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 12px;
     margin-bottom: 24px;
   }
   h1 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     margin: 0;
     font-size: 24px;
+  }
+  .logo {
+    display: block;
   }
   h2 {
     margin: 0 0 4px;

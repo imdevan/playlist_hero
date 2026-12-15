@@ -5,7 +5,8 @@
   --border: #e3e3e6;
   --text: #18181b;
   --muted: #6b6b75;
-  --accent: #c4302b;
+  --accent: #7c3aed;
+  --accent-gradient: linear-gradient(135deg, #7c3aed, #db2777);
   --success: #1e7a3c;
   --warn: #a15c00;
   --danger: #b3261e;
@@ -23,7 +24,7 @@
     --border: #2e2e35;
     --text: #ececef;
     --muted: #9a9aa5;
-    --accent: #ff5a52;
+    --accent: #a78bfa;
     --success: #5bd17f;
     --warn: #f0b04a;
     --danger: #ff6b62;
@@ -62,7 +63,7 @@ button {
 }
 
 button:hover:not(:disabled) {
-  border-color: var(--muted);
+  border-color: var(--accent);
 }
 
 button:disabled {
@@ -71,9 +72,15 @@ button:disabled {
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-gradient) border-box;
+  border-color: transparent;
   color: #fff;
+  font-weight: 500;
+}
+
+button.primary:hover:not(:disabled) {
+  border-color: transparent;
+  filter: brightness(1.1);
 }
 
 button.ghost {
