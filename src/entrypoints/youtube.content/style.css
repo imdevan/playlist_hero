@@ -1,3 +1,24 @@
+/* Our own palette, keyed on YouTube's theme attribute (html[dark]). YouTube's
+ * --yt-spec-* variables aren't reliably defined where the save dialog renders,
+ * so falling back to them left light-theme colors on the dark theme. */
+.ph-search {
+  --ph-text: #0f0f0f;
+  --ph-text-secondary: #606060;
+  --ph-field-bg: rgba(0, 0, 0, 0.05);
+  --ph-hover-bg: rgba(0, 0, 0, 0.1);
+  --ph-border: rgba(0, 0, 0, 0.1);
+  --ph-accent: #065fd4;
+}
+
+html[dark] .ph-search {
+  --ph-text: #f1f1f1;
+  --ph-text-secondary: #aaaaaa;
+  --ph-field-bg: rgba(255, 255, 255, 0.1);
+  --ph-hover-bg: rgba(255, 255, 255, 0.2);
+  --ph-border: rgba(255, 255, 255, 0.2);
+  --ph-accent: #3ea6ff;
+}
+
 .ph-search {
   padding: 8px 16px 4px;
   box-sizing: border-box;
@@ -10,13 +31,14 @@
   box-sizing: border-box;
   height: 38px;
   padding: 0 4px 0 12px;
-  background: var(--yt-spec-badge-chip-background, rgba(0, 0, 0, 0.05));
+  background: var(--ph-field-bg);
   border: 1px solid transparent;
   border-radius: 8px;
+  transition: border-color 150ms ease;
 }
 
 .ph-search__field:focus-within {
-  border-color: var(--yt-spec-call-to-action, #065fd4);
+  border-color: var(--ph-accent);
 }
 
 .ph-search__input {
@@ -27,7 +49,7 @@
   margin: 0;
   padding: 0;
   font: 400 14px/20px Roboto, Arial, sans-serif;
-  color: var(--yt-spec-text-primary, #0f0f0f);
+  color: var(--ph-text);
   background: none;
   border: none;
   outline: none;
@@ -39,13 +61,13 @@
 }
 
 .ph-search__input::placeholder {
-  color: var(--yt-spec-text-secondary, #606060);
+  color: var(--ph-text-secondary);
 }
 
 .ph-search__empty {
   padding: 8px 4px 0;
   font: 400 13px/18px Roboto, Arial, sans-serif;
-  color: var(--yt-spec-text-secondary, #606060);
+  color: var(--ph-text-secondary);
 }
 
 .ph-search__create {
@@ -56,12 +78,13 @@
   padding: 2px 6px;
   margin: 0;
   font: 400 12px/16px Roboto, Arial, sans-serif;
-  color: var(--yt-spec-text-secondary, #606060);
+  color: var(--ph-text-secondary);
   white-space: nowrap;
   background: none;
   border: none;
   border-radius: 6px;
   cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease;
 }
 
 .ph-search__create[hidden],
@@ -79,17 +102,18 @@
   margin: 0;
   padding: 0;
   font: 400 20px/1 Roboto, Arial, sans-serif;
-  color: var(--yt-spec-text-secondary, #606060);
+  color: var(--ph-text-secondary);
   background: none;
   border: none;
   border-radius: 50%;
   cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease;
 }
 
 .ph-search__create:hover,
 .ph-search__clear:hover {
-  color: var(--yt-spec-text-primary, #0f0f0f);
-  background: var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.1));
+  color: var(--ph-text);
+  background: var(--ph-hover-bg);
 }
 
 .ph-search__kbd {
@@ -98,8 +122,8 @@
   padding: 0 5px;
   font: 500 12px/16px Roboto, Arial, sans-serif;
   text-align: center;
-  color: var(--yt-spec-text-primary, #0f0f0f);
-  border: 1px solid var(--yt-spec-10-percent-layer, rgba(0, 0, 0, 0.1));
+  color: var(--ph-text);
+  border: 1px solid var(--ph-border);
   border-radius: 4px;
 }
 
