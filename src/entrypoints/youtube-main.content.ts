@@ -100,6 +100,7 @@ async function handle(req: BridgeRequest): Promise<unknown> {
  * works even when the Save button is tucked into the overflow menu.
  */
 function openSaveDialog(videoId: string): boolean {
+  if (location.pathname.startsWith('/shorts/')) return openShortsSaveSheet();
   const app = document.querySelector('ytd-app');
   if (!app) return false;
   app.dispatchEvent(
@@ -114,6 +115,60 @@ function openSaveDialog(videoId: string): boolean {
     }),
   );
   return true;
+}
+
+/**
+ * Shorts ignore `addToPlaylistServiceEndpoint`, and tapping their Save button
+ * saves straight to "Saved Shorts". The playlist sheet is the button's
+ * long-press command, so run that through YouTube's command executor,
+ * dispatched from the button so the sheet is anchored next to it.
+ */
+function openShortsSaveSheet(): boolean {
+  const bar = activeShortsActionBar();
+  if (!bar) return false;
+  for (const toggle of bar.querySelectorAll<HTMLElement>('toggle-button-view-model')) {
+    const data = (toggle as any).data ?? (toggle as any).__data;
+    const command =
+      data?.defaultButtonViewModel?.buttonViewModel?.onLongPress?.innertubeCommand ??
+      data?.toggledButtonViewModel?.buttonViewModel?.onLongPress?.innertubeCommand;
+    if (!isAddToPlaylistSheet(command)) continue;
+    const anchor = toggle.querySelector('button') ?? toggle;
+    anchor.dispatchEvent(
+      new CustomEvent('yt-action', {
+        bubbles: true,
+        composed: true,
+        detail: {
+          actionName: 'yt-command-executor-command',
+          args: [{ commandExecutorCommand: { commands: [command] } }, anchor],
+          optionalAction: false,
+          returnValue: [],
+        },
+      }),
+    );
+    return true;
+  }
+  return false;
+}
+
+function isAddToPlaylistSheet(command: any): boolean {
+  return command?.showSheetCommand?.panelLoadingStrategy?.requestTemplate?.panelId === 'PAadd_to_playlist';
+}
+
+/** The action bar of the Short in view (several stay rendered while scrolling). */
+function activeShortsActionBar(): HTMLElement | null {
+  const mid = window.innerHeight / 2;
+  let best: HTMLElement | null = null;
+  let bestDist = Infinity;
+  for (const bar of document.querySelectorAll<HTMLElement>('reel-action-bar-view-model')) {
+    const r = bar.getBoundingClientRect();
+    if (!r.height) continue;
+    const dist = Math.abs(r.top + r.height / 2 - mid);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = bar;
+    }
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------------------

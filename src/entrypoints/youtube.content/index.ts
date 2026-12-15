@@ -146,11 +146,13 @@ async function waitFor(check: () => boolean, timeoutMs: number): Promise<boolean
   return check();
 }
 
-/** Fallback: click the page's own Save button (English labels only). */
+/**
+ * Fallback: click the page's own Save button (English labels only). Not on
+ * Shorts, where a tap saves to "Saved Shorts" instead of opening the dialog.
+ */
 function clickSaveButton(): boolean {
-  const buttons = document.querySelectorAll<HTMLElement>(
-    'ytd-watch-metadata button, ytd-reel-video-renderer[is-active] button, #actions button',
-  );
+  if (location.pathname.startsWith('/shorts/')) return false;
+  const buttons = document.querySelectorAll<HTMLElement>('ytd-watch-metadata button, #actions button');
   const btn = [...buttons].find(
     (b) =>
       b.getClientRects().length > 0 &&
