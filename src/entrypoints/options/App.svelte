@@ -21,17 +21,37 @@
     return playlistCacheItem.watch((v) => (cache = v));
   });
 
-  // Autosave on any change.
+  // Autosave shortly after the last change. Every write notifies all YouTube
+  // tabs, so opening the page or undoing a change writes nothing.
+  const SAVE_DELAY_MS = 300;
+  let savedJson: string | null = null; // what storage holds; null until loaded
+  let unsaved: Settings | null = null;
+  let saveTimer: ReturnType<typeof setTimeout>;
   let flashTimer: ReturnType<typeof setTimeout>;
+
   $effect(() => {
     const snapshot = $state.snapshot(settings);
     if (!loaded) return;
+    const json = JSON.stringify(snapshot);
+    savedJson ??= json;
+    clearTimeout(saveTimer);
+    unsaved = json === savedJson ? null : snapshot;
+    if (unsaved) saveTimer = setTimeout(save, SAVE_DELAY_MS);
+  });
+
+  /** Writes pending changes now, if any. */
+  function save() {
+    clearTimeout(saveTimer);
+    if (!unsaved) return;
+    const snapshot = unsaved;
+    unsaved = null;
+    savedJson = JSON.stringify(snapshot);
     void settingsItem.setValue(snapshot).then(() => {
       savedFlash = true;
       clearTimeout(flashTimer);
       flashTimer = setTimeout(() => (savedFlash = false), 1200);
     });
-  });
+  }
 
   const comboCounts = $derived(
     settings.bindings.reduce<Record<string, number>>((acc, b) => {
@@ -80,6 +100,10 @@
     return ts ? new Date(ts).toLocaleString() : 'never';
   }
 </script>
+
+<!-- Don't lose a change made just before the page is hidden or closed. -->
+<svelte:document onvisibilitychange={() => document.visibilityState === 'hidden' && save()} />
+<svelte:window onpagehide={save} />
 
 <main>
   <header>
