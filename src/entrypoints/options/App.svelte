@@ -218,6 +218,14 @@
   </section>
 
   <section>
+    <h2>Suggested videos</h2>
+    <label class="row">
+      <input type="checkbox" bind:checked={settings.sidebarButtonsEnabled} />
+      <span>Show save buttons on the videos beside the player (most recent playlist, or choose one)</span>
+    </label>
+  </section>
+
+  <section>
     <h2>Feedback</h2>
     <label class="row">
       <input type="checkbox" bind:checked={settings.showToast} />

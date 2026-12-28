@@ -1,10 +1,11 @@
 import './style.css';
 import { comboFromEvent, isEditableTarget } from '@/lib/hotkey';
-import { DEFAULT_SETTINGS, getSettings, playlistCacheItem, settingsItem } from '@/lib/storage';
-import type { BackgroundMessage, Binding, ContentMessage, RefreshResult, Settings } from '@/lib/types';
-import { REMOVE_BUTTONS_ATTR } from '@/lib/bridge';
-import { addToPlaylist, getPlaylists, onPlaylistEdit, onVideoRemoved, openSaveDialog } from './bridge-client';
+import { DEFAULT_SETTINGS, getSettings, playlistCacheItem, recentPlaylistItem, settingsItem } from '@/lib/storage';
+import type { BackgroundMessage, Binding, ContentMessage, Playlist, RefreshResult, Settings } from '@/lib/types';
+import { REMOVE_BUTTONS_ATTR, type PlaylistEditEvent } from '@/lib/bridge';
+import { addToPlaylist, getPlaylists, onPlaylistEdit, onVideoRemoved, openSaveDialog, openSaveSheet } from './bridge-client';
 import { isSaveDialogOpen, ROW_SELECTOR, startPlaylistSearch } from './search';
+import { startSidebarButtons } from './sidebar';
 import { toast } from './toast';
 import { currentVideoId, FALLBACK_VIDEO_ID } from './video';
 
@@ -45,13 +46,39 @@ export default defineContentScript({
       else toast(`Removed "${e.title}"`, 'success');
     });
 
+    // --- Save buttons on suggested videos ----------------------------------
+    let recent = await recentPlaylistItem.getValue();
+    let sidebar: ReturnType<typeof startSidebarButtons> | null = null;
+    const syncSidebar = () => {
+      if (settings.sidebarButtonsEnabled && !sidebar) {
+        sidebar = startSidebarButtons({
+          recentTitle: () => recent?.title,
+          saveToRecent: (videoId) => (recent ? saveToRecent(videoId, recent) : choosePlaylistFor(videoId)),
+          choosePlaylist: choosePlaylistFor,
+        });
+      } else if (!settings.sidebarButtonsEnabled && sidebar) {
+        sidebar.stop();
+        sidebar = null;
+      }
+    };
+    syncSidebar();
+    const unwatchRecent = recentPlaylistItem.watch((value) => {
+      recent = value;
+      sidebar?.updateTips();
+    });
+    const unsubscribeEdits = onPlaylistEdit((e) => void rememberPlaylist(e));
+
     const unwatch = settingsItem.watch((value) => {
       settings = { ...DEFAULT_SETTINGS, ...value };
       syncSearch();
       syncRemoveButtons();
+      syncSidebar();
     });
     ctx.onInvalidated(() => {
       unwatch();
+      unwatchRecent();
+      unsubscribeEdits();
+      sidebar?.stop();
       unsubscribeRemoved();
       stopSearch?.();
       document.documentElement.removeAttribute(REMOVE_BUTTONS_ATTR);
@@ -135,6 +162,17 @@ async function saveWithHotkey(binding: Binding, settings: Settings) {
   // Stays up until one of the results below replaces it.
   if (settings.showToast) toast('Saving…', 'loading', 0);
 
+  const target = { id: binding.playlistId, title: binding.playlistTitle };
+  const result = await saveToPlaylist(videoId, target, notify);
+  if (result === 'saved' && binding.closeTab) closeTabSoon(settings);
+}
+
+/** Saves the video unless it's already there, and reports the outcome. */
+async function saveToPlaylist(
+  videoId: string,
+  playlist: Playlist,
+  notify: Notify,
+): Promise<'saved' | 'missing' | 'failed'> {
   try {
     const playlists = await getPlaylists(videoId);
     // Keep the settings page's list fresh as a side effect.
@@ -143,24 +181,61 @@ async function saveWithHotkey(binding: Binding, settings: Settings) {
       updatedAt: Date.now(),
     });
 
-    const target = playlists.find((p) => p.id === binding.playlistId);
-    const title = target?.title ?? binding.playlistTitle;
+    const target = playlists.find((p) => p.id === playlist.id);
     if (!target) {
-      notify(`Playlist "${binding.playlistTitle}" not found`, 'error');
-      return;
+      notify(`Playlist "${playlist.title}" not found`, 'error');
+      return 'missing';
     }
 
     if (target.containsVideo) {
-      notify(`Already in "${title}"`, 'info');
+      notify(`Already in "${target.title}"`, 'info');
     } else {
-      await addToPlaylist(videoId, binding.playlistId);
-      notify(`Saved to "${title}"`, 'success');
+      await addToPlaylist(videoId, target.id);
+      notify(`Saved to "${target.title}"`, 'success');
     }
 
-    if (binding.closeTab) closeTabSoon(settings);
+    return 'saved';
   } catch (err) {
     notify(`Save failed: ${err instanceof Error ? err.message : err}`, 'error');
+    return 'failed';
   }
+}
+
+/** First button on a suggested video. */
+async function saveToRecent(videoId: string, playlist: Playlist) {
+  toast(`Saving to "${playlist.title}"…`, 'loading', 0);
+  const result = await saveToPlaylist(videoId, playlist, toast);
+  // Deleted, or from another account: the next click lets the user choose.
+  if (result === 'missing') await recentPlaylistItem.setValue(null);
+}
+
+/** Second button on a suggested video: YouTube's Save dialog, with our search. */
+async function choosePlaylistFor(videoId: string) {
+  try {
+    await openSaveSheet(videoId);
+    if (await waitFor(isSaveDialogOpen, 4000)) return;
+    // Accounts still on YouTube's older dialog.
+    await openSaveDialog(videoId);
+    if (!(await waitFor(isSaveDialogOpen, 3000))) toast('Could not open the "Save to playlist" dialog', 'error');
+  } catch (err) {
+    toast(`Could not open playlists: ${err instanceof Error ? err.message : err}`, 'error');
+  }
+}
+
+/** Records the playlist a video was just saved to, however it was saved. */
+async function rememberPlaylist(e: PlaylistEditEvent) {
+  if (!e.ok) return;
+  if (e.created) return recentPlaylistItem.setValue(e.created);
+  const id = e.playlistId;
+  if (!id || !e.addedVideoIds.length) return;
+  const cachedTitle = async () =>
+    (await playlistCacheItem.getValue()).playlists.find((p) => p.id === id)?.title;
+  let title = await cachedTitle();
+  if (!title) {
+    await refreshPlaylistCache().catch((err) => console.debug('[Playlist Hero] cache refresh failed', err));
+    title = await cachedTitle();
+  }
+  await recentPlaylistItem.setValue({ id, title: title ?? 'recent playlist' });
 }
 
 type Notify = (msg: string, kind: 'info' | 'success' | 'error') => void;

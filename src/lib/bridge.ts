@@ -9,7 +9,8 @@ export type BridgeRequest =
   | { kind: 'ping' }
   | { kind: 'getPlaylists'; videoId: string }
   | { kind: 'addToPlaylist'; videoId: string; playlistId: string }
-  | { kind: 'openSaveDialog'; videoId: string };
+  | { kind: 'openSaveDialog'; videoId: string }
+  | { kind: 'openSaveSheet'; videoId: string };
 
 export interface BridgePlaylist {
   id: string;
@@ -32,13 +33,15 @@ export interface BridgeEnvelope {
 
 export type BridgeEvent = PlaylistEditEvent | VideoRemovedEvent;
 
-/** A playlist edit YouTube's own UI made (seen by wrapping the page's fetch). */
+/** A playlist edit made by YouTube's own UI or by us (seen by wrapping the page's fetch). */
 export interface PlaylistEditEvent {
   kind: 'playlistEdit';
   endpoint: string;
   ok: boolean;
   playlistId?: string;
   addedVideoIds: string[];
+  /** Set when a playlist was created with a video in it. */
+  created?: { id: string; title: string };
 }
 
 /**

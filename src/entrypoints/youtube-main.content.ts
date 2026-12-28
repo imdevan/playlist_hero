@@ -5,8 +5,10 @@ import {
   type BridgeEvent,
   type BridgePlaylist,
   type BridgeRequest,
+  type PlaylistEditEvent,
   type VideoRemovedEvent,
 } from '@/lib/bridge';
+import { svgIcon } from '@/lib/icon';
 
 /**
  * Runs in YouTube's own JS world. Talks to YouTube's InnerTube API with the
@@ -73,23 +75,44 @@ async function report(
     // Clone the response as soon as it arrives: once the page has read it, it
     // can't be cloned, and reading the request body may take longer than that.
     const [raw, res] = await Promise.all([
-      requestBody instanceof Request ? requestBody.text() : requestBody,
+      readBody(requestBody),
       promise.then((r) => r.clone()),
     ]);
-    const body = typeof raw === 'string' ? JSON.parse(raw) : {};
+    const body = raw ? JSON.parse(raw) : {};
     const addedVideoIds: string[] = (body.actions ?? [])
       .filter((a: any) => a?.action === 'ACTION_ADD_VIDEO' && a.addedVideoId)
       .map((a: any) => a.addedVideoId);
+    // "New playlist" in the Save dialog creates it with the video already in.
+    const creates = endpoint === 'playlist/create' && body.videoIds?.length > 0;
     let ok = res.ok;
-    if (ok && addedVideoIds.length) {
+    let created: PlaylistEditEvent['created'];
+    if (ok && (addedVideoIds.length || creates)) {
       const data = await res.json().catch(() => null);
       if (data?.status && data.status !== 'STATUS_SUCCEEDED') ok = false;
+      if (creates && data?.playlistId) created = { id: data.playlistId, title: textOf(body.title) };
     }
-    const event: BridgeEvent = { kind: 'playlistEdit', endpoint, ok, playlistId: body.playlistId, addedVideoIds };
+    const event: BridgeEvent = {
+      kind: 'playlistEdit',
+      endpoint,
+      ok,
+      playlistId: body.playlistId,
+      addedVideoIds,
+      created,
+    };
     window.postMessage({ source: BRIDGE_SOURCE, dir: 'evt', id: '', event } satisfies BridgeEnvelope, location.origin);
   } catch {
     /* ignore: diagnostics only */
   }
+}
+
+/** The request body as text. YouTube's own requests are usually gzipped. */
+async function readBody(body: Request | RequestInit['body']): Promise<string | undefined> {
+  if (body == null || typeof body === 'string') return body ?? undefined;
+  const bytes = new Uint8Array(await (body instanceof Request ? body : new Response(body)).arrayBuffer());
+  const gzipped = bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (!gzipped) return new TextDecoder().decode(bytes);
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).text();
 }
 
 async function handle(req: BridgeRequest): Promise<unknown> {
@@ -102,6 +125,8 @@ async function handle(req: BridgeRequest): Promise<unknown> {
       return addToPlaylist(req.videoId, req.playlistId);
     case 'openSaveDialog':
       return openSaveDialog(req.videoId);
+    case 'openSaveSheet':
+      return openSaveSheet(req.videoId);
   }
 }
 
@@ -143,22 +168,50 @@ function openShortsSaveSheet(): boolean {
       data?.defaultButtonViewModel?.buttonViewModel?.onLongPress?.innertubeCommand ??
       data?.toggledButtonViewModel?.buttonViewModel?.onLongPress?.innertubeCommand;
     if (!isAddToPlaylistSheet(command)) continue;
-    const anchor = toggle.querySelector('button') ?? toggle;
-    anchor.dispatchEvent(
-      new CustomEvent('yt-action', {
-        bubbles: true,
-        composed: true,
-        detail: {
-          actionName: 'yt-command-executor-command',
-          args: [{ commandExecutorCommand: { commands: [command] } }, anchor],
-          optionalAction: false,
-          returnValue: [],
-        },
-      }),
-    );
+    runCommand(command, toggle.querySelector('button') ?? toggle);
     return true;
   }
   return false;
+}
+
+/** Runs a YouTube command as if `anchor` had been clicked; sheets open next to it. */
+function runCommand(command: unknown, anchor: Element) {
+  anchor.dispatchEvent(
+    new CustomEvent('yt-action', {
+      bubbles: true,
+      composed: true,
+      detail: {
+        actionName: 'yt-command-executor-command',
+        args: [{ commandExecutorCommand: { commands: [command] } }, anchor],
+        optionalAction: false,
+        returnValue: [],
+      },
+    }),
+  );
+}
+
+/**
+ * Runs the command behind "Save to playlist" in a suggested video's own ⋮
+ * menu, which opens YouTube's newer save sheet next to that menu button.
+ */
+function openSaveSheet(videoId: string): boolean {
+  const card = document
+    .querySelector(`yt-lockup-view-model a[href*="v=${CSS.escape(videoId)}"]`)
+    ?.closest('yt-lockup-view-model');
+  if (!card) return false;
+  // The panel's params are a protobuf message holding only the video ID:
+  // field 111 { field 1: id }.
+  const id = `\x0a${String.fromCharCode(videoId.length)}${videoId}`;
+  const params = encodeURIComponent(
+    btoa(`\xfa\x06${String.fromCharCode(id.length)}${id}`).replace(/\+/g, '-').replace(/\//g, '_'),
+  );
+  const command = {
+    showSheetCommand: {
+      panelLoadingStrategy: { requestTemplate: { panelId: 'PAadd_to_playlist', params } },
+    },
+  };
+  runCommand(command, card.querySelector('.ytLockupMetadataViewModelMenuButton button') ?? card);
+  return true;
 }
 
 function isAddToPlaylistSheet(command: any): boolean {
@@ -314,22 +367,6 @@ const REMOVE_BUTTON = 'ph-remove';
 const REMOVED_ATTR = 'data-ph-removed';
 
 const TRASH_PATH = 'M11 17H9V8h2v9zm4-9h-2v9h2V8zm4-4v1h-1v16H6V5H5V4h4V3h6v1h4zm-2 1H7v15h10V5z';
-
-/** Built with DOM calls: YouTube enforces Trusted Types, so innerHTML throws here. */
-function trashIcon(): SVGSVGElement {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '24');
-  svg.setAttribute('height', '24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('fill', 'currentColor');
-  path.setAttribute('d', TRASH_PATH);
-  svg.append(path);
-  return svg;
-}
 
 interface RemoveEndpoint {
   playlistId: string;
@@ -502,7 +539,7 @@ function syncRow(row: HTMLElement) {
   button.className = REMOVE_BUTTON;
   button.title = 'Remove from playlist';
   button.setAttribute('aria-label', 'Remove from playlist');
-  button.append(trashIcon());
+  button.append(svgIcon(TRASH_PATH));
   button.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();

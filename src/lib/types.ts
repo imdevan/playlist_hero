@@ -25,6 +25,8 @@ export interface Settings {
   searchAutofocus: boolean;
   /** Show a trash button on rows of playlists the user can edit. */
   removeButtonEnabled: boolean;
+  /** Show save buttons on suggested videos beside the player. */
+  sidebarButtonsEnabled: boolean;
   /** Show an on-page toast after a hotkey save. */
   showToast: boolean;
   /** Delay before closing the tab, so the toast is visible (ms). */

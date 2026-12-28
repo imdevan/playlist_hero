@@ -234,3 +234,80 @@ html[data-ph-remove-buttons] #menu:has(> .ph-remove) {
   opacity: 0.5;
   cursor: progress;
 }
+
+/* Save buttons on suggested videos: see sidebar.ts. Without top/left, an
+ * absolute child of the card's flex box sits at its content corner, which is
+ * the thumbnail's top left. */
+.ph-card-buttons {
+  position: absolute;
+  z-index: 2;
+  align-self: flex-start;
+  justify-self: flex-start;
+  display: flex;
+  gap: 4px;
+  margin: 4px;
+}
+
+.ph-card-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.65);
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.ph-card-button:hover {
+  background: rgba(0, 0, 0, 0.9);
+}
+
+.ph-card-button:focus-visible {
+  outline: 2px solid #3ea6ff;
+}
+
+.ph-card-button:disabled {
+  cursor: progress;
+}
+
+.ph-card-button:disabled svg {
+  opacity: 0.5;
+}
+
+.ph-card-button::after {
+  content: attr(data-ph-tip);
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 280px;
+  padding: 4px 8px;
+  overflow: hidden;
+  font: 400 12px/18px Roboto, Arial, sans-serif;
+  color: #fff;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: rgba(28, 28, 28, 0.95);
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease;
+}
+
+.ph-card-button:hover::after,
+.ph-card-button:focus-visible::after {
+  opacity: 1;
+}
+
+/* YouTube's "New" badge shares that corner: move it below the buttons. */
+.ytLockupViewModelHost:has(> .ph-card-buttons) .ytThumbnailOverlayBadgeViewModelTopStart {
+  margin-top: 30px;
+}

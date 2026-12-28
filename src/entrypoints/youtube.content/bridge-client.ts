@@ -85,7 +85,13 @@ export async function openSaveDialog(videoId: string): Promise<void> {
   await send({ kind: 'openSaveDialog', videoId });
 }
 
-/** Subscribes to playlist edits made by YouTube's own UI. Returns unsubscribe. */
+/** Opens YouTube's newer save sheet, for a suggested video beside the player. */
+export async function openSaveSheet(videoId: string): Promise<void> {
+  await whenReady();
+  await send({ kind: 'openSaveSheet', videoId });
+}
+
+/** Subscribes to playlist edits, YouTube's own and ours. Returns unsubscribe. */
 export function onPlaylistEdit(cb: (e: PlaylistEditEvent) => void): () => void {
   return onEvent((e) => e.kind === 'playlistEdit' && cb(e));
 }
