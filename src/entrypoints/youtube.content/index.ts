@@ -186,19 +186,8 @@ function clickSaveButton(): boolean {
 
 /** "Choose a playlist" hotkey: open YouTube's Save dialog and let the user pick. */
 async function chooseWithDialog(videoId: string, binding: Binding, settings: Settings, notify: Notify) {
-  // Snapshot which playlists already hold the video, so we can tell when the
-  // user adds it to a new one. Awaited before the dialog opens so the snapshot
-  // can never include the user's pick.
-  let baseline: Set<string> | null = null;
-  if (binding.closeTab) {
-    try {
-      const playlists = await getPlaylists(videoId);
-      baseline = new Set(playlists.filter((p) => p.containsVideo).map((p) => p.id));
-      log('baseline', [...baseline]);
-    } catch (err) {
-      log('baseline failed, tab will not auto-close', err);
-    }
-  }
+  // Armed before the dialog opens, so even an instant pick is seen.
+  const watcher = binding.closeTab ? closeAfterSelection(videoId, settings, notify) : null;
 
   try {
     if (!isSaveDialogOpen()) {
@@ -206,16 +195,18 @@ async function chooseWithDialog(videoId: string, binding: Binding, settings: Set
       let opened = await waitFor(isSaveDialogOpen, 1500);
       if (!opened && clickSaveButton()) opened = await waitFor(isSaveDialogOpen, 1500);
       if (!opened) {
+        watcher?.stop();
         notify('Could not open the "Save to playlist" dialog', 'error');
         return;
       }
     }
   } catch (err) {
+    watcher?.stop();
     notify(`Could not open playlists: ${err instanceof Error ? err.message : err}`, 'error');
     return;
   }
 
-  if (baseline) closeAfterSelection(videoId, baseline, settings, notify);
+  watcher?.dialogOpened();
 }
 
 const log = (...args: unknown[]) => console.info('[Playlist Hero]', ...args);
@@ -226,20 +217,37 @@ let disarmPrevious: (() => void) | null = null;
 const DISARM_GRACE_MS = 3000;
 
 /**
- * While the Save dialog is open, waits for the user to add the video to a
- * playlist, then closes the tab. Toggling a playlist off doesn't count.
+ * Waits for the user to add the video to a playlist in the Save dialog, then
+ * closes the tab. Toggling a playlist off doesn't count. Call `dialogOpened`
+ * once the dialog is up, so it can disarm after the dialog closes.
  *
  * Primary signal: YouTube's own successful "add video" request (reported by
  * the MAIN-world script). Fallback: on each row click, poll YouTube for a
  * playlist that holds the video but wasn't in the baseline.
  */
-function closeAfterSelection(videoId: string, baseline: Set<string>, settings: Settings, notify: Notify) {
+function closeAfterSelection(videoId: string, settings: Settings, notify: Notify) {
   disarmPrevious?.();
   /** Identifies the current fallback loop; 0 when none is running. */
   let activeCheck = 0;
   let checks = 0;
   let done = false;
   let closedAt = 0;
+  let poll: ReturnType<typeof setInterval> | undefined;
+
+  // Playlists that already hold the video. Fetched while the dialog opens; if
+  // the user picks before it arrives, it might include that pick, so it's
+  // discarded and only the primary signal is used.
+  let baseline: Set<string> | null = null;
+  let picked = false;
+  getPlaylists(videoId).then(
+    (playlists) => {
+      if (done) return;
+      if (picked) return log('baseline discarded: a playlist was picked first');
+      baseline = new Set(playlists.filter((p) => p.containsVideo).map((p) => p.id));
+      log('baseline', [...baseline]);
+    },
+    (err) => log('baseline failed, relying on save events only', err),
+  );
 
   const finish = async (playlistId: string, title?: string) => {
     if (done) return;
@@ -255,7 +263,7 @@ function closeAfterSelection(videoId: string, baseline: Set<string>, settings: S
   });
 
   // Only one loop runs at a time: a new click restarts it.
-  const check = async () => {
+  const check = async (known: Set<string>) => {
     const id = (activeCheck = ++checks);
     try {
       for (const delay of [400, 800, 1200, 1600, 2000, 3000]) {
@@ -263,7 +271,7 @@ function closeAfterSelection(videoId: string, baseline: Set<string>, settings: S
         if (done || activeCheck !== id) return;
         try {
           const playlists = await getPlaylists(videoId);
-          const added = playlists.find((p) => p.containsVideo && !baseline.has(p.id));
+          const added = playlists.find((p) => p.containsVideo && !known.has(p.id));
           log('check', added ? `added to "${added.title}"` : 'no new playlist yet');
           if (added) return void finish(added.id, added.title);
         } catch (err) {
@@ -278,21 +286,26 @@ function closeAfterSelection(videoId: string, baseline: Set<string>, settings: S
   const onClick = (e: MouseEvent) => {
     const inRow = e.composedPath().some((n) => n instanceof Element && n.matches(ROW_SELECTOR));
     log('click in dialog', inRow ? 'on a playlist row' : 'outside rows');
-    if (inRow && !done) void check();
+    if (!inRow || done) return;
+    picked = true;
+    if (baseline) void check(baseline);
   };
 
   // Disarm once the dialog has been gone a while and nothing is left to verify.
-  const poll = setInterval(() => {
-    if (isSaveDialogOpen()) {
-      closedAt = 0;
-      return;
-    }
-    closedAt ||= Date.now();
-    if (!activeCheck && Date.now() - closedAt > DISARM_GRACE_MS) {
-      log('dialog closed, disarmed');
-      stop();
-    }
-  }, 500);
+  const dialogOpened = () => {
+    if (done) return;
+    poll = setInterval(() => {
+      if (isSaveDialogOpen()) {
+        closedAt = 0;
+        return;
+      }
+      closedAt ||= Date.now();
+      if (!activeCheck && Date.now() - closedAt > DISARM_GRACE_MS) {
+        log('dialog closed, disarmed');
+        stop();
+      }
+    }, 500);
+  };
 
   function stop() {
     done = true;
@@ -305,4 +318,5 @@ function closeAfterSelection(videoId: string, baseline: Set<string>, settings: S
   document.addEventListener('click', onClick, true);
   disarmPrevious = stop;
   log('armed: waiting for a playlist pick');
+  return { dialogOpened, stop };
 }
