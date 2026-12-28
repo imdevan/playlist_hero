@@ -395,6 +395,18 @@ function walkMenu(data: any): RemoveEndpoint | null {
 }
 
 /**
+ * The smallest element that can hold playlist rows on the current page, or
+ * null if there is none. Away from playlists, only the miniplayer can: it
+ * shows the playlist's panel when expanded, and doesn't change while unused.
+ */
+function playlistRowsRoot(): Element | null {
+  const { pathname, search } = location;
+  const hasRows =
+    pathname === '/playlist' || (pathname === '/watch' && new URLSearchParams(search).has('list'));
+  return hasRows ? document.body : document.querySelector('ytd-miniplayer');
+}
+
+/**
  * Adds trash buttons to playlist rows while the content script has enabled
  * them (it sets REMOVE_BUTTONS_ATTR on <html>). Only rows touched by a
  * mutation are re-checked: YouTube mutates the page every frame during
@@ -437,24 +449,26 @@ function renderRemoveButtons() {
     if (dirty.size) schedule();
   });
 
-  let running = false;
+  let observed: Element | null = null;
   const sync = () => {
     const enabled = document.documentElement.hasAttribute(REMOVE_BUTTONS_ATTR);
-    if (enabled === running || !document.body) return;
-    running = enabled;
-    if (enabled) {
-      observer.observe(document.body, { childList: true, subtree: true });
-      scanAll();
-    } else {
-      // Leftover buttons are hidden by CSS while the attribute is unset.
-      observer.disconnect();
-      dirty.clear();
-    }
+    const target = enabled ? playlistRowsRoot() : null;
+    if (target === observed) return;
+    // Leftover buttons are hidden by CSS while the attribute is unset.
+    observer.disconnect();
+    dirty.clear();
+    observed = target;
+    if (!target) return;
+    observer.observe(target, { childList: true, subtree: true });
+    scanAll();
   };
 
-  // YouTube swaps data into recycled rows on navigation without always
-  // touching the DOM we observe.
-  document.addEventListener('yt-navigate-finish', () => running && scanAll());
+  document.addEventListener('yt-navigate-finish', () => {
+    sync();
+    // YouTube swaps data into recycled rows on navigation without always
+    // touching the DOM we observe.
+    if (observed) scanAll();
+  });
   new MutationObserver(sync).observe(document.documentElement, {
     attributes: true,
     attributeFilter: [REMOVE_BUTTONS_ATTR],
