@@ -47,34 +47,42 @@ export default defineContentScript({
 function watchPlaylistEdits() {
   const origFetch = window.fetch;
   window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
-    const promise = origFetch.call(this, input, init);
+    let endpoint: string | undefined;
+    let body: Request | RequestInit['body'];
     try {
       const url = input instanceof Request ? input.url : String(input);
-      const match = url.match(/\/youtubei\/v1\/([^?]*playlist[^?]*)/);
-      if (match?.[1]) void report(match[1], input, init, promise);
+      endpoint = url.match(/\/youtubei\/v1\/([^?]*playlist[^?]*)/)?.[1];
+      // Clone before fetching: fetch consumes the request's body, and a used
+      // request can't be cloned. A body in `init` overrides the request's own.
+      if (endpoint) body = init?.body ?? (input instanceof Request ? input.clone() : undefined);
     } catch {
-      /* never break the page's request */
+      endpoint = undefined; // never break the page's request
     }
+    const promise = origFetch.call(this, input, init);
+    if (endpoint) void report(endpoint, body, promise);
     return promise;
   } as typeof fetch;
 }
 
 async function report(
   endpoint: string,
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
+  requestBody: Request | RequestInit['body'],
   promise: Promise<Response>,
 ) {
   try {
-    const raw = input instanceof Request ? await input.clone().text() : init?.body;
+    // Clone the response as soon as it arrives: once the page has read it, it
+    // can't be cloned, and reading the request body may take longer than that.
+    const [raw, res] = await Promise.all([
+      requestBody instanceof Request ? requestBody.text() : requestBody,
+      promise.then((r) => r.clone()),
+    ]);
     const body = typeof raw === 'string' ? JSON.parse(raw) : {};
     const addedVideoIds: string[] = (body.actions ?? [])
       .filter((a: any) => a?.action === 'ACTION_ADD_VIDEO' && a.addedVideoId)
       .map((a: any) => a.addedVideoId);
-    const res = await promise;
     let ok = res.ok;
     if (ok && addedVideoIds.length) {
-      const data = await res.clone().json().catch(() => null);
+      const data = await res.json().catch(() => null);
       if (data?.status && data.status !== 'STATUS_SUCCEEDED') ok = false;
     }
     const event: BridgeEvent = { kind: 'playlistEdit', endpoint, ok, playlistId: body.playlistId, addedVideoIds };
