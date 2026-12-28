@@ -119,6 +119,9 @@ async function saveWithHotkey(binding: Binding, settings: Settings) {
     return;
   }
 
+  // Stays up until one of the results below replaces it.
+  if (settings.showToast) toast('Saving…', 'loading', 0);
+
   try {
     const playlists = await getPlaylists(videoId);
     // Keep the settings page's list fresh as a side effect.
