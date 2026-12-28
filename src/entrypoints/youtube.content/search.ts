@@ -344,9 +344,14 @@ function scan(opts: SearchOptions) {
 }
 
 /**
- * Whether a mutation can affect a Save dialog. YouTube mutates the page
- * constantly (the player restyles itself every frame), so scanning on every
- * mutation would burn CPU; this check must stay cheap.
+ * YouTube renders its dialogs and sheets, including every version of the Save
+ * dialog (Shorts too), inside this one element. It outlives navigations.
+ */
+const POPUP_CONTAINER = 'ytd-popup-container';
+
+/**
+ * Whether a mutation can affect a Save dialog. The popup container also hosts
+ * YouTube's menus, tooltips and toasts, which don't need a scan.
  */
 function isRelevant(record: MutationRecord): boolean {
   const target = record.target;
@@ -380,16 +385,30 @@ export function startPlaylistSearch(opts: SearchOptions): () => void {
   const observer = new MutationObserver((records) => {
     if (!scheduled && records.some(isRelevant)) schedule();
   });
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    // Legacy dialog is shown/hidden via attributes rather than DOM insertion.
-    attributes: true,
-    attributeFilter: ['hidden', 'aria-hidden', 'opened', 'style'],
+  // Only the popup container is observed: the rest of the page changes
+  // constantly (the player alone restyles itself during playback).
+  const observePopups = (): boolean => {
+    const container = document.querySelector(POPUP_CONTAINER);
+    if (!container) return false;
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      // Legacy dialog is shown/hidden via attributes rather than DOM insertion.
+      attributes: true,
+      attributeFilter: ['hidden', 'aria-hidden', 'opened', 'style'],
+    });
+    schedule();
+    return true;
+  };
+
+  // YouTube's app may not have rendered the container yet.
+  const waiter = new MutationObserver(() => {
+    if (observePopups()) waiter.disconnect();
   });
-  schedule();
+  if (!observePopups()) waiter.observe(document.documentElement, { childList: true, subtree: true });
 
   return () => {
+    waiter.disconnect();
     observer.disconnect();
     for (const [list, state] of enhanced) {
       state.wrapper.remove();
