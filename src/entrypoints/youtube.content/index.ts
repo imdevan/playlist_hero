@@ -235,7 +235,9 @@ const DISARM_GRACE_MS = 3000;
  */
 function closeAfterSelection(videoId: string, baseline: Set<string>, settings: Settings, notify: Notify) {
   disarmPrevious?.();
-  let pending = 0;
+  /** Identifies the current fallback loop; 0 when none is running. */
+  let activeCheck = 0;
+  let checks = 0;
   let done = false;
   let closedAt = 0;
 
@@ -252,12 +254,13 @@ function closeAfterSelection(videoId: string, baseline: Set<string>, settings: S
     if (e.ok && e.addedVideoIds.includes(videoId)) void finish(e.playlistId ?? '');
   });
 
+  // Only one loop runs at a time: a new click restarts it.
   const check = async () => {
-    pending++;
+    const id = (activeCheck = ++checks);
     try {
       for (const delay of [400, 800, 1200, 1600, 2000, 3000]) {
         await sleep(delay);
-        if (done) return;
+        if (done || activeCheck !== id) return;
         try {
           const playlists = await getPlaylists(videoId);
           const added = playlists.find((p) => p.containsVideo && !baseline.has(p.id));
@@ -268,7 +271,7 @@ function closeAfterSelection(videoId: string, baseline: Set<string>, settings: S
         }
       }
     } finally {
-      pending--;
+      if (activeCheck === id) activeCheck = 0;
     }
   };
 
@@ -285,7 +288,7 @@ function closeAfterSelection(videoId: string, baseline: Set<string>, settings: S
       return;
     }
     closedAt ||= Date.now();
-    if (!pending && Date.now() - closedAt > DISARM_GRACE_MS) {
+    if (!activeCheck && Date.now() - closedAt > DISARM_GRACE_MS) {
       log('dialog closed, disarmed');
       stop();
     }
