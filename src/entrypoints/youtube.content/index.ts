@@ -87,10 +87,23 @@ export default defineContentScript({
       return true; // async response
     });
 
-    const cache = await playlistCacheItem.getValue();
-    if (Date.now() - cache.updatedAt > CACHE_MAX_AGE_MS) {
-      refreshPlaylistCache().catch((err) => console.debug('[Playlist Hero] cache refresh failed', err));
-    }
+    // Only a tab in view refreshes a stale cache, and it checks the age right
+    // before fetching, so tabs opened together don't each refresh it.
+    const refreshIfStale = async () => {
+      const cache = await playlistCacheItem.getValue();
+      if (Date.now() - cache.updatedAt > CACHE_MAX_AGE_MS) await refreshPlaylistCache();
+    };
+    let refreshQueued = false;
+    const refreshWhenViewed = () => {
+      if (refreshQueued || document.visibilityState !== 'visible') return;
+      refreshQueued = true;
+      ctx.requestIdleCallback(
+        () => void refreshIfStale().catch((err) => console.debug('[Playlist Hero] cache refresh failed', err)),
+        { timeout: 5000 },
+      );
+    };
+    ctx.addEventListener(document, 'visibilitychange', refreshWhenViewed);
+    refreshWhenViewed();
   },
 });
 
