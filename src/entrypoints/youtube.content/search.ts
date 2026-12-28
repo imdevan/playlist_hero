@@ -19,6 +19,8 @@ interface Enhanced {
   create: HTMLButtonElement;
   clear: HTMLButtonElement;
   wasVisible: boolean;
+  /** Rows changed since the last filter pass. */
+  stale: boolean;
 }
 
 export interface SearchOptions {
@@ -26,6 +28,19 @@ export interface SearchOptions {
 }
 
 const enhanced = new Map<HTMLElement, Enhanced>();
+
+/** Watches the popup container while search is running. */
+let observer: MutationObserver | null = null;
+let onMutations: (records: MutationRecord[]) => void = () => {};
+
+/** Runs `write` without its DOM changes reaching our own observer. */
+function unobserved(write: () => void) {
+  // Changes YouTube made before ours still count.
+  const earlier = observer?.takeRecords();
+  if (earlier?.length) onMutations(earlier);
+  write();
+  observer?.takeRecords();
+}
 
 function rowsOf(list: HTMLElement): HTMLElement[] {
   return [...list.children].filter((c): c is HTMLElement => c.matches(ROW_SELECTOR));
@@ -56,13 +71,13 @@ function visibleRows(list: HTMLElement): HTMLElement[] {
 }
 
 function applyFilter(list: HTMLElement, state: Enhanced) {
+  state.stale = false;
   const terms = normalize(state.input.value).split(/\s+/).filter(Boolean);
   let shown = 0;
   for (const row of rowsOf(list)) {
     const title = normalize(rowTitle(row));
     const match = terms.every((t) => title.includes(t));
     const display = match ? '' : 'none';
-    // Only write on change: style mutations re-trigger our observer.
     if (row.style.display !== display) row.style.display = display;
     if (match) shown++;
   }
@@ -73,6 +88,14 @@ function applyFilter(list: HTMLElement, state: Enhanced) {
   if (state.create.hidden !== hideCreate) state.create.hidden = hideCreate;
   const hideClear = !state.input.value;
   if (state.clear.hidden !== hideClear) state.clear.hidden = hideClear;
+}
+
+/** Applies the search text, then refits the dialog to the rows left. */
+function refilter(list: HTMLElement, state: Enhanced) {
+  unobserved(() => {
+    applyFilter(list, state);
+    fitDialog(list);
+  });
 }
 
 const TEXT_FIELD = 'textarea, input:not([type]), input[type="text"]';
@@ -179,15 +202,15 @@ function createSearch(list: HTMLElement): Enhanced {
 
   wrapper.append(field, empty);
 
-  const state: Enhanced = { wrapper, input, empty, create, clear, wasVisible: false };
+  const state: Enhanced = { wrapper, input, empty, create, clear, wasVisible: false, stale: true };
 
   clear.addEventListener('click', () => {
     input.value = '';
-    applyFilter(list, state);
+    refilter(list, state);
     input.focus();
   });
 
-  input.addEventListener('input', () => applyFilter(list, state));
+  input.addEventListener('input', () => refilter(list, state));
 
   // Keep YouTube's single-key shortcuts (k, j, l, f, m, ...) from firing while typing.
   const stop = (e: Event) => e.stopPropagation();
@@ -204,7 +227,7 @@ function createSearch(list: HTMLElement): Enhanced {
     } else if (e.key === 'Escape' && input.value) {
       e.preventDefault();
       input.value = '';
-      applyFilter(list, state);
+      refilter(list, state);
     } else if (e.key === 'Escape') {
       return; // let Escape close the dialog
     }
@@ -328,6 +351,7 @@ function scan(opts: SearchOptions) {
     if (visible && !state.wasVisible) {
       // Dialog (re)opened: start fresh.
       state.input.value = '';
+      state.stale = true;
       if (opts.autofocus()) {
         // Wait a frame so YouTube's own focus handling runs first.
         requestAnimationFrame(() => state!.input.focus({ preventScroll: true }));
@@ -336,7 +360,7 @@ function scan(opts: SearchOptions) {
     state.wasVisible = visible;
     if (visible) {
       anyVisible = true;
-      applyFilter(list, state);
+      if (state.stale) applyFilter(list, state);
       fitDialog(list);
     }
   }
@@ -378,19 +402,25 @@ export function startPlaylistSearch(opts: SearchOptions): () => void {
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
-      scan(opts);
+      unobserved(() => scan(opts));
     });
   };
 
-  const observer = new MutationObserver((records) => {
+  onMutations = (records) => {
+    // YouTube resizing the dialog around a list doesn't call for filtering it.
+    for (const [list, state] of enhanced) {
+      state.stale ||= records.some((r) => list.contains(r.target));
+    }
     if (!scheduled && records.some(isRelevant)) schedule();
-  });
+  };
+  const popupObserver = new MutationObserver((records) => onMutations(records));
+  observer = popupObserver;
   // Only the popup container is observed: the rest of the page changes
   // constantly (the player alone restyles itself during playback).
   const observePopups = (): boolean => {
     const container = document.querySelector(POPUP_CONTAINER);
     if (!container) return false;
-    observer.observe(container, {
+    popupObserver.observe(container, {
       childList: true,
       subtree: true,
       // Legacy dialog is shown/hidden via attributes rather than DOM insertion.
@@ -409,7 +439,8 @@ export function startPlaylistSearch(opts: SearchOptions): () => void {
 
   return () => {
     waiter.disconnect();
-    observer.disconnect();
+    popupObserver.disconnect();
+    observer = null;
     for (const [list, state] of enhanced) {
       state.wrapper.remove();
       for (const row of rowsOf(list)) row.style.display = '';
