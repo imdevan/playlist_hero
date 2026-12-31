@@ -13,7 +13,8 @@ export default defineConfig({
     name: 'Playlist Hero',
     description:
       'Searchable YouTube "Save to playlist" dialog and hotkeys to save videos to specific playlists.',
-    permissions: ['storage'],
+    // webRequest only observes playlist edits (see lib/playlist-requests.ts).
+    permissions: ['storage', 'webRequest'],
     host_permissions: ['https://www.youtube.com/*'],
     action: { default_title: 'Playlist Hero settings' },
   },

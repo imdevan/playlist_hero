@@ -1,8 +1,8 @@
 import './style.css';
 import { comboFromEvent, isEditableTarget } from '@/lib/hotkey';
 import { DEFAULT_SETTINGS, getSettings, playlistCacheItem, recentPlaylistItem, settingsItem } from '@/lib/storage';
-import type { BackgroundMessage, Binding, ContentMessage, Playlist, RefreshResult, Settings } from '@/lib/types';
-import { REMOVE_BUTTONS_ATTR, type PlaylistEditEvent } from '@/lib/bridge';
+import type { BackgroundMessage, Binding, ContentMessage, Playlist, PlaylistEdit, RefreshResult, Settings } from '@/lib/types';
+import { REMOVE_BUTTONS_ATTR, type BridgePlaylist } from '@/lib/bridge';
 import { addToPlaylist, getPlaylists, onPlaylistEdit, onVideoRemoved, openSaveDialog, openSaveSheet } from './bridge-client';
 import { isSaveDialogOpen, ROW_SELECTOR, startPlaylistSearch } from './search';
 import { startSidebarButtons } from './sidebar';
@@ -223,11 +223,10 @@ async function choosePlaylistFor(videoId: string) {
 }
 
 /** Records the playlist a video was just saved to, however it was saved. */
-async function rememberPlaylist(e: PlaylistEditEvent) {
-  if (!e.ok) return;
-  if (e.created) return recentPlaylistItem.setValue(e.created);
+async function rememberPlaylist(e: PlaylistEdit) {
+  if (e.createdTitle !== undefined) return rememberCreated(e.addedVideoIds[0], e.createdTitle);
   const id = e.playlistId;
-  if (!id || !e.addedVideoIds.length) return;
+  if (!id) return;
   const cachedTitle = async () =>
     (await playlistCacheItem.getValue()).playlists.find((p) => p.id === id)?.title;
   let title = await cachedTitle();
@@ -236,6 +235,20 @@ async function rememberPlaylist(e: PlaylistEditEvent) {
     title = await cachedTitle();
   }
   await recentPlaylistItem.setValue({ id, title: title ?? 'recent playlist' });
+}
+
+/** The request that creates a playlist doesn't have its ID, so look it up. */
+async function rememberCreated(videoId: string | undefined, title: string) {
+  if (!videoId) return;
+  for (const delay of [0, 500, 1000, 2000]) {
+    await sleep(delay);
+    try {
+      const created = (await getPlaylists(videoId)).find((p) => p.containsVideo && p.title === title);
+      if (created) return await recentPlaylistItem.setValue({ id: created.id, title: created.title });
+    } catch (err) {
+      console.debug('[Playlist Hero] could not look up the new playlist', err);
+    }
+  }
 }
 
 type Notify = (msg: string, kind: 'info' | 'success' | 'error') => void;
@@ -312,9 +325,11 @@ const DISARM_GRACE_MS = 3000;
  * closes the tab. Toggling a playlist off doesn't count. Call `dialogOpened`
  * once the dialog is up, so it can disarm after the dialog closes.
  *
- * Primary signal: YouTube's own successful "add video" request (reported by
- * the MAIN-world script). Fallback: on each row click, poll YouTube for a
- * playlist that holds the video but wasn't in the baseline.
+ * Primary signal: YouTube's own "add video" request (reported by the
+ * background script), confirmed by checking that the playlist holds the video,
+ * since YouTube can refuse an edit with a successful HTTP status. Fallback: on
+ * each row click, poll YouTube for a playlist that holds the video but wasn't
+ * in the baseline.
  */
 function closeAfterSelection(videoId: string, settings: Settings, notify: Notify) {
   disarmPrevious?.();
@@ -350,19 +365,21 @@ function closeAfterSelection(videoId: string, settings: Settings, notify: Notify
 
   const unsubscribe = onPlaylistEdit((e) => {
     log('playlist request seen', e);
-    if (e.ok && e.addedVideoIds.includes(videoId)) void finish(e.playlistId ?? '');
+    if (done || !e.playlistId || !e.addedVideoIds.includes(videoId)) return;
+    void check((p) => p.id === e.playlistId, [0, 400, 800, 1200, 1600, 2000, 3000]);
   });
 
-  // Only one loop runs at a time: a new click restarts it.
-  const check = async (known: Set<string>) => {
+  // Only one loop runs at a time: a new click or save restarts it.
+  const check = async (isTarget: (p: BridgePlaylist) => boolean, delays: number[]) => {
     const id = (activeCheck = ++checks);
     try {
-      for (const delay of [400, 800, 1200, 1600, 2000, 3000]) {
+      for (const delay of delays) {
         await sleep(delay);
         if (done || activeCheck !== id) return;
         try {
           const playlists = await getPlaylists(videoId);
-          const added = playlists.find((p) => p.containsVideo && !known.has(p.id));
+          const added = playlists.find((p) => p.containsVideo && isTarget(p));
+          if (done || activeCheck !== id) return;
           log('check', added ? `added to "${added.title}"` : 'no new playlist yet');
           if (added) return void finish(added.id, added.title);
         } catch (err) {
@@ -379,7 +396,8 @@ function closeAfterSelection(videoId: string, settings: Settings, notify: Notify
     log('click in dialog', inRow ? 'on a playlist row' : 'outside rows');
     if (!inRow || done) return;
     picked = true;
-    if (baseline) void check(baseline);
+    const known = baseline;
+    if (known) void check((p) => !known.has(p.id), [400, 800, 1200, 1600, 2000, 3000]);
   };
 
   // Disarm once the dialog has been gone a while and nothing is left to verify.

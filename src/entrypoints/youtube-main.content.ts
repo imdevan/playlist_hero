@@ -5,7 +5,6 @@ import {
   type BridgeEvent,
   type BridgePlaylist,
   type BridgeRequest,
-  type PlaylistEditEvent,
   type VideoRemovedEvent,
 } from '@/lib/bridge';
 import { svgIcon } from '@/lib/icon';
@@ -13,13 +12,15 @@ import { svgIcon } from '@/lib/icon';
 /**
  * Runs in YouTube's own JS world. Talks to YouTube's InnerTube API with the
  * signed-in user's session (the same endpoints the native "Save" dialog uses).
+ *
+ * Don't replace page globals such as `fetch` here: YouTube can take that for
+ * an ad blocker.
  */
 export default defineContentScript({
   matches: ['https://www.youtube.com/*'],
   world: 'MAIN',
-  runAt: 'document_start',
+  runAt: 'document_idle',
   main() {
-    watchPlaylistEdits();
     renderRemoveButtons();
     window.addEventListener('message', async (event) => {
       if (event.source !== window) return;
@@ -40,80 +41,6 @@ export default defineContentScript({
     });
   },
 });
-
-/**
- * Wraps the page's fetch to report playlist edits YouTube's own Save dialog
- * makes, once the server has answered. Lets the content script know a save
- * really happened without re-querying (which can lag behind).
- */
-function watchPlaylistEdits() {
-  const origFetch = window.fetch;
-  window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
-    let endpoint: string | undefined;
-    let body: Request | RequestInit['body'];
-    try {
-      const url = input instanceof Request ? input.url : String(input);
-      endpoint = url.match(/\/youtubei\/v1\/([^?]*playlist[^?]*)/)?.[1];
-      // Clone before fetching: fetch consumes the request's body, and a used
-      // request can't be cloned. A body in `init` overrides the request's own.
-      if (endpoint) body = init?.body ?? (input instanceof Request ? input.clone() : undefined);
-    } catch {
-      endpoint = undefined; // never break the page's request
-    }
-    const promise = origFetch.call(this, input, init);
-    if (endpoint) void report(endpoint, body, promise);
-    return promise;
-  } as typeof fetch;
-}
-
-async function report(
-  endpoint: string,
-  requestBody: Request | RequestInit['body'],
-  promise: Promise<Response>,
-) {
-  try {
-    // Clone the response as soon as it arrives: once the page has read it, it
-    // can't be cloned, and reading the request body may take longer than that.
-    const [raw, res] = await Promise.all([
-      readBody(requestBody),
-      promise.then((r) => r.clone()),
-    ]);
-    const body = raw ? JSON.parse(raw) : {};
-    const addedVideoIds: string[] = (body.actions ?? [])
-      .filter((a: any) => a?.action === 'ACTION_ADD_VIDEO' && a.addedVideoId)
-      .map((a: any) => a.addedVideoId);
-    // "New playlist" in the Save dialog creates it with the video already in.
-    const creates = endpoint === 'playlist/create' && body.videoIds?.length > 0;
-    let ok = res.ok;
-    let created: PlaylistEditEvent['created'];
-    if (ok && (addedVideoIds.length || creates)) {
-      const data = await res.json().catch(() => null);
-      if (data?.status && data.status !== 'STATUS_SUCCEEDED') ok = false;
-      if (creates && data?.playlistId) created = { id: data.playlistId, title: textOf(body.title) };
-    }
-    const event: BridgeEvent = {
-      kind: 'playlistEdit',
-      endpoint,
-      ok,
-      playlistId: body.playlistId,
-      addedVideoIds,
-      created,
-    };
-    window.postMessage({ source: BRIDGE_SOURCE, dir: 'evt', id: '', event } satisfies BridgeEnvelope, location.origin);
-  } catch {
-    /* ignore: diagnostics only */
-  }
-}
-
-/** The request body as text. YouTube's own requests are usually gzipped. */
-async function readBody(body: Request | RequestInit['body']): Promise<string | undefined> {
-  if (body == null || typeof body === 'string') return body ?? undefined;
-  const bytes = new Uint8Array(await (body instanceof Request ? body : new Response(body)).arrayBuffer());
-  const gzipped = bytes[0] === 0x1f && bytes[1] === 0x8b;
-  if (!gzipped) return new TextDecoder().decode(bytes);
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Response(stream).text();
-}
 
 async function handle(req: BridgeRequest): Promise<unknown> {
   switch (req.kind) {

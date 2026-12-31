@@ -4,9 +4,9 @@ import {
   type BridgeEvent,
   type BridgePlaylist,
   type BridgeRequest,
-  type PlaylistEditEvent,
   type VideoRemovedEvent,
 } from '@/lib/bridge';
+import type { ContentMessage, PlaylistEdit } from '@/lib/types';
 
 const eventListeners = new Set<(e: BridgeEvent) => void>();
 const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
@@ -91,9 +91,16 @@ export async function openSaveSheet(videoId: string): Promise<void> {
   await send({ kind: 'openSaveSheet', videoId });
 }
 
-/** Subscribes to playlist edits, YouTube's own and ours. Returns unsubscribe. */
-export function onPlaylistEdit(cb: (e: PlaylistEditEvent) => void): () => void {
-  return onEvent((e) => e.kind === 'playlistEdit' && cb(e));
+/**
+ * Subscribes to playlist edits, YouTube's own and ours, as reported by the
+ * background script. Returns unsubscribe.
+ */
+export function onPlaylistEdit(cb: (e: PlaylistEdit) => void): () => void {
+  const listener = (msg: ContentMessage) => {
+    if (msg?.type === 'playlistEdit') cb(msg.edit);
+  };
+  browser.runtime.onMessage.addListener(listener);
+  return () => browser.runtime.onMessage.removeListener(listener);
 }
 
 /** Subscribes to removals made with the page script's trash buttons. */

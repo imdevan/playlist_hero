@@ -31,18 +31,7 @@ export interface BridgeEnvelope {
   event?: BridgeEvent;
 }
 
-export type BridgeEvent = PlaylistEditEvent | VideoRemovedEvent;
-
-/** A playlist edit made by YouTube's own UI or by us (seen by wrapping the page's fetch). */
-export interface PlaylistEditEvent {
-  kind: 'playlistEdit';
-  endpoint: string;
-  ok: boolean;
-  playlistId?: string;
-  addedVideoIds: string[];
-  /** Set when a playlist was created with a video in it. */
-  created?: { id: string; title: string };
-}
+export type BridgeEvent = VideoRemovedEvent;
 
 /**
  * Progress of a removal started with the page script's trash button: pending

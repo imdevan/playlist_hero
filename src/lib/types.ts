@@ -44,7 +44,21 @@ export type BackgroundMessage =
   | { type: 'refreshPlaylists' };
 
 /** Messages sent from background to the YouTube content script. */
-export type ContentMessage = { type: 'refreshPlaylists' };
+export type ContentMessage =
+  | { type: 'refreshPlaylists' }
+  | { type: 'playlistEdit'; edit: PlaylistEdit };
+
+/**
+ * A request, YouTube's own or ours, that adds videos to a playlist and got a
+ * successful HTTP answer. YouTube can still have refused the edit.
+ */
+export interface PlaylistEdit {
+  /** Unset when the request creates the playlist. */
+  playlistId?: string;
+  addedVideoIds: string[];
+  /** Title of the playlist, when the request creates it. */
+  createdTitle?: string;
+}
 
 export type RefreshResult =
   | { ok: true; count: number }

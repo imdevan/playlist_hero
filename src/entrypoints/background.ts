@@ -1,6 +1,9 @@
+import { watchPlaylistRequests } from '@/lib/playlist-requests';
 import type { BackgroundMessage, ContentMessage, RefreshResult } from '@/lib/types';
 
 export default defineBackground(() => {
+  watchPlaylistRequests();
+
   // Toolbar icon opens the settings page.
   browser.action.onClicked.addListener(() => {
     void browser.runtime.openOptionsPage();
