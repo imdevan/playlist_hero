@@ -17,6 +17,7 @@ npm run dev          # build + watch only; load .output/chrome-mv3-dev via "Load
 npm run dev:browser  # WXT launches a fresh Chrome profile with the extension loaded
 npm run build    # production build -> .output/chrome-mv3 (Load unpacked)
 npm run zip      # store-ready zip
+npm run release  # bump the version (patch by default) and zip; also: npm run release minor|major|1.2.3
 npm run check    # svelte-check / TypeScript
 ```
 
